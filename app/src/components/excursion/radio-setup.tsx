@@ -81,7 +81,6 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
   const [shortName, setShortName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [showSettings, setShowSettings] = useState(false);
   const [skipped, setSkipped] = useState(false);
   const expectedKey = `excursion-radio-setup-${nodeId}`;
   const radioName = name ?? settings?.name ?? "";
@@ -148,18 +147,21 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
     }
   }
 
-  function toggleSettings() {
-    if (!showSettings && group) {
-      setChannel(group.channel);
-      setRegion(group.region);
-      setPreset(group.preset);
-    }
-    setShowSettings(!showSettings);
-  }
+  // On the Settings page the form starts from the group's current values, which may have been
+  // read from the radio rather than saved on this phone.
+  const groupPrint = showDashboard && group ? fingerprint(group) : null;
+  useEffect(() => {
+    if (!groupPrint || !group) return;
+    setChannel(group.channel);
+    setRegion(group.region);
+    setPreset(group.preset);
+    // Only when the group itself changes, not on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupPrint]);
 
   const formSection = (
     <section className="panel">
-        <h2>{showDashboard ? "Radio settings" : settings ? "Set up this radio" : <><Spinner />Reading radio settings…</>}</h2>
+        <h2>{showDashboard ? `Radio ${nodeId.toString(16).padStart(8, "0")}` : settings ? "Set up this radio" : <><Spinner />Reading radio settings…</>}</h2>
         {!showDashboard && settings && <p>Apply the same group setup to each radio once, including followers. Reconnect after the radio restarts to verify its settings.</p>}
         {settings && <ul className="gps-settings">
           <li>Radio GPS {settings.gpsMode === 1 ? "enabled" : "off"}</li>
@@ -197,17 +199,8 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
         <p role="status">{notice || (settings && waitingForReadback && !configured ? "Radio settings differ from this phone’s group profile." : "")}</p>
       </section>
   );
-  const settingsBlock = (
-    <>
-      <section className="panel">
-        <div className="section-heading">
-          <h2>Radio {nodeId.toString(16).padStart(8, "0")}</h2>
-          <button className="secondary" aria-expanded={showSettings} onClick={toggleSettings}>Radio settings</button>
-        </div>
-      </section>
-      {showSettings && formSection}
-    </>
-  );
+  // Its own Settings page now, so the form is shown directly.
+  const settingsBlock = formSection;
 
   return (
     <>

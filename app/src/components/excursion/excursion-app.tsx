@@ -116,7 +116,12 @@ export function ExcursionApp() {
   // so its alerts, notifications and unsaved inputs keep running while Settings is open.
   const [view, setView] = useState<"main" | "settings">("main");
   const [settingsHost, setSettingsHost] = useState<HTMLDivElement | null>(null);
-  const [groupSettingsHost, setGroupSettingsHost] = useState<HTMLDivElement | null>(null);
+  const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
+  const [themeLabel, setThemeLabel] = useState("Follow phone");
+  // Each Settings page is a host element that its owner (the dashboard or the radio panel) fills.
+  const [distanceHost, setDistanceHost] = useState<HTMLDivElement | null>(null);
+  const [compassHost, setCompassHost] = useState<HTMLDivElement | null>(null);
+  const [alertsHost, setAlertsHost] = useState<HTMLDivElement | null>(null);
   // Re-read each radio's saved setup state when the setup panel records a new one.
   const [, setSetupSeen] = useState(0);
   useEffect(() => {
@@ -239,6 +244,10 @@ export function ExcursionApp() {
   }
 
   const showingSettings = view === "settings";
+  const radioSetUp = connectedId != null && radioSetupStatus(connectedId) === "ok";
+  // Read again each time Settings renders, so a newly saved limit shows on its row.
+  const savedDistance = showingSettings && connectedId != null && typeof localStorage !== "undefined"
+    ? localStorage.getItem(`excursion-leader-${connectedId}-distance`) : null;
   const leaderAvailable = group.leader != null && (group.leader === connectedId || peersByNode.current.has(group.leader));
   const appError = app.scanError || state.error;
 
@@ -247,9 +256,15 @@ export function ExcursionApp() {
       <header className="topbar">
         <div>
           <p className="kicker">EXCURSION</p>
-          <h1>{showingSettings ? "Settings" : activeScreen === "leader" ? "Leader" : activeScreen === "follower" ? "Follower" : "Connect"}</h1>
+          <h1>{showingSettings ? (settingsPage ? SETTINGS_PAGES[settingsPage].title : "Settings")
+            : activeScreen === "leader" ? "Leader" : activeScreen === "follower" ? "Follower" : "Connect"}</h1>
         </div>
-        <div className="topbar-actions">
+        <button className="icon-button" data-tip={showingSettings ? "Close settings" : "Settings"}
+          aria-label={showingSettings ? "Close settings" : "Settings"} aria-pressed={showingSettings}
+          onClick={() => { setView(showingSettings ? "main" : "settings"); setSettingsPage(null); }}>
+          {showingSettings ? <CloseIcon /> : <GearIcon />}
+        </button>
+        <div className="topbar-status">
           <span className="connection">{state.connection === "scanning" || state.connection === "reconnecting"
             ? <Spinner /> : <i data-online={online} />}
             {online ? "Connected" : state.connection === "reconnecting" ? "Reconnecting" : state.connection === "scanning" ? "Connecting" : "Offline"}
@@ -259,9 +274,6 @@ export function ExcursionApp() {
             <span className={`topbar-battery${isLowBattery(state.batteries[connectedId]) ? " low" : ""}`}
               title="Battery of the connected radio">{batteryLabel(state.batteries[connectedId])}</span>
           )}
-          <button className="secondary" onClick={() => setView(showingSettings ? "main" : "settings")}>
-            {showingSettings ? "Done" : "Settings"}
-          </button>
         </div>
       </header>
       {appError && <p className="warning" role="alert">{appError}</p>}
@@ -424,7 +436,8 @@ export function ExcursionApp() {
         <div hidden={activeScreen === "setup" && (step !== 1 || connectedId !== group.leader || leaderReady)}>
         <RadioSetupPanel key={state.nodeId} app={app} nodeId={state.nodeId} settingsHost={settingsHost}>
           {activeScreen === "leader" && <Group key={state.nodeId} app={app} nodeId={state.nodeId}
-            roster={group.radios.filter((id) => id !== group.leader)} settingsHost={groupSettingsHost} />}
+            roster={group.radios.filter((id) => id !== group.leader)}
+            settingsHosts={{ distance: distanceHost, compass: compassHost, alerts: alertsHost }} />}
           {activeScreen === "follower" && <FollowerReply app={app} nodeId={state.nodeId} />}
         </RadioSetupPanel>
         </div>
@@ -450,27 +463,95 @@ export function ExcursionApp() {
       )}
       </div>
       <div hidden={!showingSettings}>
-        <section className="panel radio">
-          <div>
-            <h2>Connection</h2>
-            <p>{connectedName ?? "No radio connected"}</p>
+        {settingsPage == null ? (
+          <SettingsHome rows={[
+            { title: "Radio", rows: [
+              { page: "connection", value: online ? connectedName ?? "Connected" : state.connection === "reconnecting" ? "Reconnecting" : "Offline" },
+              ...(radioSetUp ? [{ page: "radio" as const }] : []),
+            ] },
+            ...(activeScreen === "leader" ? [{ title: "Alerts", rows: [
+              { page: "distance" as const, value: savedDistance ? `${savedDistance} m` : "Off" },
+              { page: "alerts" as const },
+            ] }] : []),
+            { title: "Display", rows: [
+              { page: "theme", value: themeLabel },
+              ...(activeScreen === "leader" ? [{ page: "compass" as const }] : []),
+            ] },
+          ]} open={setSettingsPage} />
+        ) : (
+          <button className="back-link" onClick={() => setSettingsPage(null)}><span aria-hidden="true">‹</span> Settings</button>
+        )}
+        <div hidden={settingsPage !== "connection"}>
+          <section className="panel">
+            <p><strong>{connectedName ?? "No radio connected"}</strong></p>
             {connectedId != null && <small className="peer-details">Radio ID {nodeName(connectedId)}</small>}
-          </div>
-          <div className="actions">
-            {activeScreen !== "setup" && <button className="secondary" disabled={app.busy}
-              onClick={() => { setView("main"); setScreen("setup"); }}>Edit group or change leader</button>}
-            {state.mode !== "idle" && <button className="secondary" disabled={app.busy}
-              onClick={() => { setView("main"); setScreen("setup"); void app.leave(); }}>Disconnect</button>}
-          </div>
-        </section>
-        <ThemeSetting />
-        {/* The leader dashboard's distance, compass and alert settings are rendered here by Group. */}
-        <div ref={setGroupSettingsHost} />
-        {/* The connected radio's settings are rendered here by RadioSetupPanel once it is set up. */}
-        <div ref={setSettingsHost} />
+            <div className="actions">
+              {activeScreen !== "setup" && <button className="secondary" disabled={app.busy}
+                onClick={() => { setView("main"); setSettingsPage(null); setScreen("setup"); }}>Edit group or change leader</button>}
+              {state.mode !== "idle" && <button className="secondary" disabled={app.busy}
+                onClick={() => { setView("main"); setSettingsPage(null); setScreen("setup"); void app.leave(); }}>Disconnect</button>}
+            </div>
+          </section>
+        </div>
+        <div hidden={settingsPage !== "theme"}><ThemeSetting onChange={setThemeLabel} /></div>
+        {/* Filled by the leader dashboard (Group), which keeps running while Settings is open. */}
+        <div hidden={settingsPage !== "distance"} ref={setDistanceHost} />
+        <div hidden={settingsPage !== "compass"} ref={setCompassHost} />
+        <div hidden={settingsPage !== "alerts"} ref={setAlertsHost} />
+        {/* Filled by RadioSetupPanel once the connected radio is set up. */}
+        <div hidden={settingsPage !== "radio"} ref={setSettingsHost} />
       </div>
     </main>
   );
+}
+
+type SettingsPage = "connection" | "radio" | "distance" | "alerts" | "theme" | "compass";
+
+/** Each Settings page: its title, and the icon and colour of its row, as in iPhone Settings. */
+const SETTINGS_PAGES: Record<SettingsPage, { title: string; icon: string; tint: string }> = {
+  connection: { title: "Connection", icon: "📡", tint: "#3b82f6" },
+  radio: { title: "Radio settings", icon: "📻", tint: "#64748b" },
+  distance: { title: "Distance alert", icon: "📏", tint: "#f97316" },
+  alerts: { title: "Phone alerts", icon: "🔔", tint: "#ef4444" },
+  theme: { title: "Theme", icon: "🎨", tint: "#a855f7" },
+  compass: { title: "Compass", icon: "🧭", tint: "#14b8a6" },
+};
+
+/** The Settings home: grouped rows, each opening its own page. */
+function SettingsHome({ rows, open }: {
+  rows: Array<{ title: string; rows: Array<{ page: SettingsPage; value?: string }> }>;
+  open: (page: SettingsPage) => void;
+}) {
+  return <>{rows.filter((group) => group.rows.length > 0).map((group) => (
+    <section key={group.title} className="settings-group">
+      <h2 className="settings-group-title">{group.title}</h2>
+      <ul className="settings-list">
+        {group.rows.map(({ page, value }) => (
+          <li key={page}>
+            <button className="settings-row" onClick={() => open(page)}>
+              <span className="row-icon" style={{ background: SETTINGS_PAGES[page].tint }} aria-hidden="true">{SETTINGS_PAGES[page].icon}</span>
+              <span className="row-label">{SETTINGS_PAGES[page].title}</span>
+              {value && <span className="row-value">{value}</span>}
+              <span className="chevron" aria-hidden="true">›</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}</>;
+}
+
+function GearIcon() {
+  return <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+  </svg>;
+}
+
+function CloseIcon() {
+  return <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+    <path d="M6 6l12 12M18 6L6 18" />
+  </svg>;
 }
 
 const SETUP_BADGES = {
@@ -501,12 +582,12 @@ function SetupBadge({ nodeId }: { nodeId: number }) {
 /** The order to get a group ready, ticked off from what this phone has seen. */
 const STEP_TITLES = ["Connect the leader", "Set up the leader", "Choose followers", "Set up followers", "Open the dashboard"];
 
-function Group({ app, nodeId, roster, settingsHost }: {
+function Group({ app, nodeId, roster, settingsHosts }: {
   app: ReturnType<typeof useExcursion>;
   nodeId: number;
   roster: number[];
-  /** Where the distance limit, compass and phone alert settings are shown: the Settings screen. */
-  settingsHost?: HTMLElement | null;
+  /** The Settings pages this dashboard's distance, compass and phone alert settings are shown on. */
+  settingsHosts?: { distance?: HTMLElement | null; compass?: HTMLElement | null; alerts?: HTMLElement | null };
 }) {
   const { state } = app;
   const storage = `excursion-leader-${nodeId}`;
@@ -618,43 +699,41 @@ function Group({ app, nodeId, roster, settingsHost }: {
 
   // Shown on the Settings screen. Rendered from here so the distance limit, compass and alert
   // logic above keep running while the dashboard is in view.
-  const settingsBlock = (
-    <>
-      <section className="panel">
-        <h2>Distance alert</h2>
-        <form className="actions distance-form" onSubmit={(event) => {
-          event.preventDefault();
-          localStorage.setItem(`${storage}-distance`, draft);
-          setLimit(draft);
-        }}>
-          <label htmlFor="distance">Maximum distance (m)</label>
-          <input type="number" id="distance" min="1" max="100000" step="1" placeholder="Off" value={draft}
-            onChange={(event) => setDraft(event.target.value)} />
-          <button type="submit" className="secondary">Save</button>
-        </form>
-        <p>{limit ? `Alert beyond ${limit} m. Positions expire after 3 minutes.` : "Distance alerts are off."}</p>
-      </section>
-      {compass.supported && (
-        <section className="panel">
-          <div className="section-heading">
-            <h2>Compass</h2>
-            <button className="secondary" onClick={compass.toggle} disabled={!online}>
-              {compass.enabled ? "Turn off compass" : "Enable iPhone compass"}
-            </button>
-          </div>
-          <p>With the compass on, each follower card shows an arrow toward that follower.</p>
-          {compass.status && <p role="status">{compass.status}</p>}
-        </section>
-      )}
-      <section className="panel">
-        <h2>Phone alerts</h2>
-        <p>Keep Excursion open and connected to receive Help and distance alerts.</p>
-        {Capacitor.isNativePlatform() &&
-          <button className="secondary" onClick={() => void enableAlerts()}>Enable phone alerts</button>}
-        {notificationStatus && <p role="status">{notificationStatus}</p>}
-      </section>
-    </>
+  const distanceSection = (
+    <section className="panel">
+      <form className="actions distance-form" onSubmit={(event) => {
+        event.preventDefault();
+        localStorage.setItem(`${storage}-distance`, draft);
+        setLimit(draft);
+      }}>
+        <label htmlFor="distance">Maximum distance (m)</label>
+        <input type="number" id="distance" min="1" max="100000" step="1" placeholder="Off" value={draft}
+          onChange={(event) => setDraft(event.target.value)} />
+        <button type="submit" className="secondary">Save</button>
+      </form>
+      <p>{limit ? `Alert beyond ${limit} m. Positions expire after 3 minutes.` : "Distance alerts are off. Enter a distance to turn them on."}</p>
+    </section>
   );
+  const compassSection = (
+    <section className="panel">
+      {compass.supported ? <>
+        <button className="secondary" onClick={compass.toggle} disabled={!online}>
+          {compass.enabled ? "Turn off compass" : "Enable iPhone compass"}
+        </button>
+        <p>With the compass on, each follower card shows an arrow toward that follower.</p>
+        {compass.status && <p role="status">{compass.status}</p>}
+      </> : <p>The compass needs the Excursion app on a phone.</p>}
+    </section>
+  );
+  const alertsSection = (
+    <section className="panel">
+      <p>Keep Excursion open and connected to receive Help, distance and low battery alerts.</p>
+      {Capacitor.isNativePlatform() &&
+        <button className="secondary" onClick={() => void enableAlerts()}>Enable phone alerts</button>}
+      {notificationStatus && <p role="status">{notificationStatus}</p>}
+    </section>
+  );
+  const place = (section: React.ReactNode, host: HTMLElement | null | undefined) => host ? createPortal(section, host) : null;
 
   const tally = new Map<string, number>();
   for (const { id, node, distance } of rows) {
@@ -817,7 +896,9 @@ function Group({ app, nodeId, roster, settingsHost }: {
           {compass.supported && (compass.enabled ? " Compass on." : " Compass off.")} Change these in Settings.</p>
         {compass.heading != null && <p>Hold the phone flat. Each arrow points relative to the top of the phone.</p>}
       </section>
-      {settingsHost ? createPortal(settingsBlock, settingsHost) : settingsBlock}
+      {place(distanceSection, settingsHosts?.distance)}
+      {place(compassSection, settingsHosts?.compass)}
+      {place(alertsSection, settingsHosts?.alerts)}
     </>
   );
 }

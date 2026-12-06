@@ -14,11 +14,16 @@ function readTheme(): Theme {
   }
 }
 
+const LABELS: Record<Theme, string> = { system: "Follow phone", light: "Light", dark: "Dark" };
+
 /** Light, Dark, or Follow phone (the default). Saved on this phone. */
-export function ThemeSetting() {
+export function ThemeSetting({ onChange }: { onChange?: (label: string) => void } = {}) {
   // Read after the page loads: the page is pre-built without this phone's saved theme.
   const [theme, setTheme] = useState<Theme | null>(null);
   useEffect(() => setTheme(readTheme()), []);
+  useEffect(() => {
+    if (theme) onChange?.(LABELS[theme]);
+  }, [onChange, theme]);
 
   function choose(next: Theme) {
     setTheme(next);
@@ -34,9 +39,8 @@ export function ThemeSetting() {
 
   return (
     <section className="panel">
-      <h2>Theme</h2>
       <div className="segmented" role="radiogroup" aria-label="Theme">
-        {([["system", "Follow phone"], ["light", "Light"], ["dark", "Dark"]] as const).map(([value, label]) => (
+        {(["system", "light", "dark"] as const).map((value) => [value, LABELS[value]] as const).map(([value, label]) => (
           <button key={value} role="radio" aria-checked={theme === value}
             className={theme === value ? "" : "secondary"} onClick={() => choose(value)}>
             {label}
