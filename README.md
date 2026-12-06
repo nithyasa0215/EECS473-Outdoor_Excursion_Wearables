@@ -1,6 +1,6 @@
 Hi, EECS 473 staff (or anyone else interested in our project)!
 
-Our project was to create outdoor excursion wearables that can be used by anyone who wants to check in on a group to help keep them safe or find someone within a given range (~700 m in our testing) using their phone's built-in compass and distance calculated from GPS coordinates shared over LoRa. Each group sets a leader, and they can have up to four followers (given our budget). The leader can then check in on the followers or find them by following the direction shown in the app! We hope this project can help families, hiking groups, and maybe even pets stay safe during their outdoor excursions.
+Our project was to create outdoor excursion wearables that can be used by anyone who wants to check in on a group to help keep them safe or find someone within a given range (~700 m in our testing) using their phone's built-in compass and distance calculated from GPS coordinates shared over LoRa. Each group sets a leader and up to four followers (given our budget). The leader can then check in on the followers or find them by following the direction shown in the app! We hope this project can help families, hiking groups, and maybe even pets stay safe during their outdoor excursions.
 
 <p align="center">
   <img width="324" height="259" alt="Screenshot 2026-12-05 at 10 38 41 PM" src="https://github.com/user-attachments/assets/c86e6214-670c-403e-b939-2198ad4ed941" />
