@@ -1,4 +1,4 @@
-import { matchesSetup, type RadioSettings, type RadioSetup } from "../meshtastic/setup";
+import { matchesSetup, type MeshProfile, type RadioSettings, type RadioSetup } from "../meshtastic/setup";
 import { createTransport } from "./create-transport";
 import { NativeBleTransport } from "./native-transport";
 import type { BlePeer, BleTransport } from "./transport";
@@ -121,6 +121,40 @@ export async function renameOtherRadio(
   return afterRestart(peer, onStep, options, (settings) => ({
     confirmed: settings != null && settings.name === name.trim() && settings.shortName === shortName,
   }));
+}
+
+/**
+ * Give a radio already in the group new group settings, keeping its own name. Refuses if the
+ * radio reached is not `nodeId`. Returns the setup written, for confirmRadio after it restarts.
+ */
+export async function applyProfileToRadio(
+  peer: BlePeer,
+  nodeId: number,
+  profile: MeshProfile,
+  onStep: (step: OtherSetupStep) => void,
+  options: SetupTiming = {},
+): Promise<RadioSetup> {
+  const makeTransport = options.makeTransport ?? (() => createTransport("beacon"));
+  onStep("connecting");
+  const radio = await openRadio(peer, makeTransport);
+  try {
+    if (radio.nodeId() !== nodeId) {
+      throw new Error(`${peer.name} is a different radio (${hexId(radio.nodeId()!)}), not ${hexId(nodeId)}.`);
+    }
+    const current = radio.settings();
+    const hex = (nodeId >>> 0).toString(16).padStart(8, "0");
+    const setup: RadioSetup = {
+      profile,
+      name: current?.name?.trim() || `Radio ${hex}`,
+      shortName: /^[A-Za-z0-9]{1,4}$/.test(current?.shortName ?? "") ? current!.shortName : hex.slice(-4),
+    };
+    onStep("applying");
+    if (!radio.transport.applySetup) throw new Error("This phone cannot change radio settings.");
+    await radio.transport.applySetup(setup);
+    return setup;
+  } finally {
+    radio.close();
+  }
 }
 
 /**

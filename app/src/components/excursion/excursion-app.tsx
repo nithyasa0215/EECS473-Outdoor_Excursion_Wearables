@@ -7,12 +7,14 @@ import { CHECK_IN_TIMEOUT_MS, type FollowerCheckIn } from "@/lib/ble/app-client"
 import type { BlePeer } from "@/lib/ble/transport";
 import { batteryLabel, isLowBattery, lowBatteryAlert } from "@/lib/battery";
 import { bearingDegrees, cardinalLabel, guideCue, haversineMeters, relativeBearing } from "@/lib/geo";
-import { FollowerReply, LEADER_KEY, RadioSetupPanel, SETUP_STATUS_EVENT, radioSetupStatus } from "./radio-setup";
+import { FollowerReply, LEADER_KEY, RadioSetupPanel, SETUP_STATUS_EVENT, radioSetupStatus, readGroupProfile } from "./radio-setup";
 import { useRadioCompass } from "./use-radio-compass";
 import { ThemeSetting } from "./theme-setting";
 import { Busy, Spinner } from "./spinner";
 import { SetUpRadios } from "./set-up-radios";
 import { RadioPage, RadiosList, type GroupRadio } from "./radios-settings";
+import { GroupSettingsPage, LeaderPage } from "./group-settings";
+import { peerForNode } from "@/lib/ble/setup-other";
 import { useExcursion } from "./use-excursion";
 const alerts = registerPlugin<{
   enable(): Promise<{ granted: boolean }>;
@@ -121,6 +123,8 @@ export function ExcursionApp() {
   const [themeLabel, setThemeLabel] = useState("Follow phone");
   const [selectedRadio, setSelectedRadio] = useState<number | null>(null);
   const mounted = useMounted();
+  const [groupRunning, setGroupRunning] = useState(false);
+  const [groupPageKey, setGroupPageKey] = useState(0);
   // Each Settings page is a host element that its owner (the dashboard or the radio panel) fills.
   const [distanceHost, setDistanceHost] = useState<HTMLDivElement | null>(null);
   const [compassHost, setCompassHost] = useState<HTMLDivElement | null>(null);
@@ -135,6 +139,9 @@ export function ExcursionApp() {
   const connectedId = online ? state.nodeId : null;
   const connectedName = state.radioSettings?.name || state.deviceName || undefined;
   const peersByNode = useRef(new Map<number, BlePeer>());
+  // The newest scan results, for code that waits for a scan to finish.
+  const latestPeers = useRef<BlePeer[]>([]);
+  latestPeers.current = app.peers;
 
   useEffect(() => {
     if (connectedId != null && app.connectedPeer) peersByNode.current.set(connectedId, app.connectedPeer);
@@ -259,6 +266,35 @@ export function ExcursionApp() {
       };
     });
   const selected = groupRadios.find((radio) => radio.id === selectedRadio);
+  const savedProfile = mounted && showingSettings ? readGroupProfile() : null;
+  const groupProfileLabel = savedProfile ? savedProfile.channel : "Not set up";
+
+  function openSettingsPage(page: SettingsPage) {
+    // Group radio settings starts fresh each time, unless it is still updating radios.
+    if (page === "groupSettings" && !groupRunning) setGroupPageKey((key) => key + 1);
+    setSettingsPage(page);
+  }
+
+  /** Make another radio in the group the leader, connect to it, and open its dashboard. */
+  async function chooseLeader(id: number) {
+    setGroup((previous) => ({ ...previous, leader: id, radios: [...new Set([id, ...previous.radios])] }));
+    setView("main");
+    setSettingsPage(null);
+    setScreen("setup");
+    setStep(STEP_TITLES.length - 1);
+    if (connectedId === id) {
+      openLeader(id);
+      return;
+    }
+    let peer = peersByNode.current.get(id) ?? peerForNode(app.peers, id);
+    if (!peer && Capacitor.isNativePlatform()) {
+      await app.lookForDevices();
+      peer = peerForNode(latestPeers.current, id);
+    }
+    if (!peer) return; // Step 5 then says to connect the new leader.
+    setPendingLeader(id);
+    await app.connectPeer(peer);
+  }
   const radioSetUp = connectedId != null && radioSetupStatus(connectedId) === "ok";
   // Read again each time Settings renders, so a newly saved limit shows on its row.
   const savedDistance = showingSettings && connectedId != null && typeof localStorage !== "undefined"
@@ -480,9 +516,14 @@ export function ExcursionApp() {
       </div>
       <div hidden={!showingSettings}>
         {settingsPage == null ? (
-          <SettingsHome rows={[
+          <SettingsHome open={openSettingsPage} rows={[
             // The saved group is only known after the page loads, so this row waits for that.
-            { title: "Group", rows: mounted && group.radios.length > 0 ? [{ page: "radios" as const, value: String(group.radios.length) }] : [] },
+            { title: "Group", rows: mounted && group.radios.length > 0 ? [
+              { page: "radios" as const, value: String(group.radios.length) },
+              { page: "groupSettings" as const, value: groupProfileLabel },
+              { page: "leader" as const, value: group.leader == null ? "None"
+                : groupRadios.find((radio) => radio.leader)?.name ?? nodeName(group.leader) },
+            ] : [] },
             { title: "Radio", rows: [
               { page: "connection", value: online ? connectedName ?? "Connected" : state.connection === "reconnecting" ? "Reconnecting" : "Offline" },
               ...(radioSetUp ? [{ page: "radio" as const }] : []),
@@ -495,10 +536,20 @@ export function ExcursionApp() {
               { page: "theme", value: themeLabel },
               ...(activeScreen === "leader" ? [{ page: "compass" as const }] : []),
             ] },
-          ]} open={setSettingsPage} />
+          ]} />
         ) : (
           <button className="back-link" onClick={() => setSettingsPage(settingsPage === "member" ? "radios" : null)}>
             <span aria-hidden="true">‹</span> {settingsPage === "member" ? "Radios" : "Settings"}</button>
+        )}
+        {/* Mounted while it updates radios, so leaving the page does not stop it. */}
+        {mounted && (groupRunning || settingsPage === "groupSettings") && (
+          <div hidden={settingsPage !== "groupSettings"}>
+            <GroupSettingsPage key={groupPageKey} app={app} radios={groupRadios} leaderId={group.leader}
+              connectedId={connectedId} onRunning={setGroupRunning} />
+          </div>
+        )}
+        {settingsPage === "leader" && (
+          <LeaderPage radios={groupRadios} leaderId={group.leader} busy={app.busy || pendingLeader != null} onChoose={(id) => void chooseLeader(id)} />
         )}
         {settingsPage === "radios" && (
           <RadiosList radios={groupRadios} connectedId={connectedId}
@@ -533,11 +584,13 @@ export function ExcursionApp() {
   );
 }
 
-type SettingsPage = "radios" | "member" | "connection" | "radio" | "distance" | "alerts" | "theme" | "compass";
+type SettingsPage = "radios" | "member" | "groupSettings" | "leader" | "connection" | "radio" | "distance" | "alerts" | "theme" | "compass";
 
 /** Each Settings page: its title, and the icon and colour of its row, as in iPhone Settings. */
 const SETTINGS_PAGES: Record<SettingsPage, { title: string; icon: string; tint: string }> = {
   radios: { title: "Radios", icon: "👥", tint: "#16a34a" },
+  groupSettings: { title: "Group radio settings", icon: "📶", tint: "#0ea5e9" },
+  leader: { title: "Leader", icon: "★", tint: "#eab308" },
   // One radio's page; its title is that radio's name.
   member: { title: "Radio", icon: "📻", tint: "#16a34a" },
   connection: { title: "Connection", icon: "📡", tint: "#3b82f6" },

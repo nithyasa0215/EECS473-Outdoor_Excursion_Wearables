@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { matchesSetup, presetsForRegion, readConfiguredProfile, regions, validProfile, type MeshProfile, type RadioSetup } from "@/lib/meshtastic/setup";
+import { matchesSetup, presets, presetsForRegion, readConfiguredProfile, regions, validProfile, type MeshProfile, type RadioSetup } from "@/lib/meshtastic/setup";
 import type { useExcursion } from "./use-excursion";
 import { Busy, Spinner } from "./spinner";
 
@@ -32,6 +32,14 @@ function fingerprint(profile: MeshProfile): string {
 
 const statusKey = (nodeId: number) => `excursion-radio-status-${nodeId}`;
 export const SETUP_STATUS_EVENT = "excursion-setup-status";
+/** Sent when the group's channel, region or preset saved on this phone changes. */
+const PROFILE_EVENT = "excursion-group-profile";
+
+/** Save new group settings on this phone, for every radio set up from now on. */
+export function saveGroupProfile(profile: MeshProfile): void {
+  localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
+  window.dispatchEvent(new Event(PROFILE_EVENT));
+}
 
 /** Save what a setup check found for a radio, as the setup panel does for the connected one. */
 export function recordSetupStatus(nodeId: number, ok: boolean, profile: MeshProfile | null): void {
@@ -147,17 +155,12 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
     }
   }
 
-  // On the Settings page the form starts from the group's current values, which may have been
-  // read from the radio rather than saved on this phone.
-  const groupPrint = showDashboard && group ? fingerprint(group) : null;
+  // Group radio settings in Settings can change the profile while this panel is open.
   useEffect(() => {
-    if (!groupPrint || !group) return;
-    setChannel(group.channel);
-    setRegion(group.region);
-    setPreset(group.preset);
-    // Only when the group itself changes, not on every render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groupPrint]);
+    const reread = () => setProfile(readProfile());
+    window.addEventListener(PROFILE_EVENT, reread);
+    return () => window.removeEventListener(PROFILE_EVENT, reread);
+  }, []);
 
   const formSection = (
     <section className="panel">
@@ -172,8 +175,15 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
           <li>Smart position updates {settings.smartPosition ? "on" : "off"}</li>
           <li>Hop limit {settings.hopLimit}</li>
           <li>Battery reports {settings.batteryReports ? `every ${settings.batteryInterval}s over LoRa` : "off"}</li>
+          {showDashboard && group && <>
+            <li>Group channel {group.channel}</li>
+            <li>Region {regions.find(([value]) => value === group.region)?.[1] ?? group.region}</li>
+            <li>Range preset {presets.find(([value]) => value === group.preset)?.[1] ?? group.preset}</li>
+          </>}
         </ul>}
-        {settings && <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void apply(); }}>
+        {showDashboard && <p>To change the channel, region or range, use Settings → Group radio settings, which updates every radio
+          together. To rename a radio, use Settings → Radios.</p>}
+        {settings && !showDashboard && <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void apply(); }}>
           <label>Radio name<input required value={radioName} onChange={(event) => setName(event.target.value)} maxLength={39} /></label>
           <label>Short name<input required value={radioShortName} onChange={(event) => setShortName(event.target.value)}
             maxLength={4} pattern="[A-Za-z0-9]{1,4}" /></label>

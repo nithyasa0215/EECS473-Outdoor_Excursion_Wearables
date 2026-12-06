@@ -289,3 +289,9 @@ input:focus, select:focus { border-color: var(--accent-text); box-shadow: 0 0 0 
 button.danger-button { color: var(--danger-text); border-color: var(--danger-text); }
 .row-icon { color: #fff; }
 .panel > .detail-list:only-child { padding: 0; border: 0; background: none; }
+.progress-row { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 8px 14px; }
+.progress-row + .progress-row { border-top: 1px solid var(--border); }
+.progress-row .row-value { max-width: 55%; white-space: normal; text-align: right; font-size: .85rem; }
+label.settings-row { cursor: pointer; }
+.panel.okay, p.okay.panel { color: var(--accent-text); }
+.settings-list + .panel, .settings-list + p { margin-top: 14px; }

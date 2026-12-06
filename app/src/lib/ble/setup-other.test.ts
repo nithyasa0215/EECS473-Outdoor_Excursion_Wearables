@@ -6,7 +6,7 @@ import {
   BATTERY_REPORT_SECONDS, GPS_BROADCAST_SECONDS, GPS_UPDATE_SECONDS, HOP_LIMIT, type RadioSettings, type RadioSetup,
 } from "../meshtastic/setup.ts";
 import {
-  confirmRadio, peerForNode, renameOtherRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep,
+  applyProfileToRadio, confirmRadio, peerForNode, renameOtherRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep,
 } from "./setup-other.ts";
 import type { BleEvent, BlePeer, BleTransport } from "./transport.ts";
 
@@ -204,5 +204,25 @@ describe("peerForNode", () => {
     assert.equal(peerForNode(peers, 0x1001a688)?.deviceId, "y");
     assert.equal(peerForNode(peers, 0x100219e8)?.deviceId, "x");
     assert.equal(peerForNode(peers, 0x10037c21), undefined);
+  });
+});
+
+describe("applyProfileToRadio", () => {
+  it("writes the new group settings and keeps the radio's own name", async () => {
+    const log: string[] = [];
+    const radio = fakeRadio(log, 0x1001a688, setUpSettings({ name: "Ana Lopez", shortName: "ANA" }));
+    const profile = { ...setup.profile, channel: "Trail2", preset: "LONG_FAST" as const };
+    const written = await applyProfileToRadio(peer, 0x1001a688, profile, () => undefined, { makeTransport: () => radio, ...fast });
+    assert.deepEqual(written, { profile, name: "Ana Lopez", shortName: "ANA" });
+    assert.deepEqual(log, ["connect 1001a688", "apply Ana Lopez/ANA", "disconnect 1001a688"]);
+  });
+
+  it("refuses a different radio", async () => {
+    const log: string[] = [];
+    await assert.rejects(
+      applyProfileToRadio(peer, 0x1001a688, setup.profile, () => undefined, { makeTransport: () => fakeRadio(log, 0x2002a688, setUpSettings()), ...fast }),
+      /different radio/,
+    );
+    assert.ok(!log.some((line) => line.startsWith("apply")));
   });
 });
