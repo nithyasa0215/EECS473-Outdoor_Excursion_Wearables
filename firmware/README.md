@@ -1,10 +1,10 @@
 # Wearable firmware for Meshtastic
 
-The ESP32-S3 wearable runs [Meshtastic firmware](https://github.com/meshtastic/firmware). Meshtastic provides the LoRa mesh, Bluetooth protocol, packet routing, GPS position sharing, and radio configuration. This folder contains our changes for the custom wearable PCB and its physical check-in controls. The patch uses Meshtastic's original directory structure and includes only our board variant and edits to shared code. The upstream checkout provides all other source and build dependencies.
+The ESP32-S3 wearable runs [Meshtastic firmware](https://github.com/meshtastic/firmware). 
 
 ## Download and build
 
-Install Git and [PlatformIO](https://platformio.org/install). From the root of this submission, run the following commands. They create the Meshtastic checkout next to this repository.
+Install [PlatformIO](https://platformio.org/install). From the root of this submission, run the following commands. They create the Meshtastic checkout next to this repository. The WEARABLE patch includes all of the changes that were made to Meshtastic firmware. By applying the patch to the original Meshtastic Firmware, you should be able to access the full firmware necessary to run this on your own custom board! 
 
 ```sh
 excursion_repo="$PWD"
