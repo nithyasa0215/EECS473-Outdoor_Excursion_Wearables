@@ -1,0 +1,539 @@
+diff --git a/src/input/InputBroker.cpp b/src/input/InputBroker.cpp
+index 5ef50a5a0..614d012ed 100644
+--- a/src/input/InputBroker.cpp
++++ b/src/input/InputBroker.cpp
+@@ -4,6 +4,7 @@
+ #include "graphics/Screen.h"
+ #include "input/HapticFeedback.h"
+ #include "modules/ExternalNotificationModule.h"
++#include <cstring>
+ #ifdef MESHTASTIC_LOCKDOWN
+ #include "security/LockdownDisplay.h"
+ #endif
+@@ -127,6 +128,19 @@ int InputBroker::handleInputEvent(const InputEvent *event)
+ #endif
+     powerFSM.trigger(EVENT_INPUT);
+ 
++#ifdef WEARABLE_CHECK_IN_REPLY_PIN
++    if (event && event->inputEvent == INPUT_BROKER_USER_PRESS && event->source && externalNotificationModule) {
++        if (strcmp(event->source, "CheckInReplyButton") == 0) {
++            externalNotificationModule->replyToCheckIn(false);
++            return 0;
++        }
++        if (strcmp(event->source, "WearableHelpButton") == 0) {
++            externalNotificationModule->replyToCheckIn(true);
++            return 0;
++        }
++    }
++#endif
++
+     if (event && event->inputEvent != INPUT_BROKER_NONE && externalNotificationModule &&
+         moduleConfig.external_notification.enabled && externalNotificationModule->nagging()) {
+         externalNotificationModule->stopNow();
+@@ -240,7 +254,11 @@ void InputBroker::Init()
+ #endif
+ 
+ #ifdef BUTTON_PIN_TOUCH
++#ifdef WEARABLE_HELP_PIN
++    TouchButtonThread = new ButtonThread("WearableHelpButton");
++#else
+     TouchButtonThread = new ButtonThread("BackButton");
++#endif
+     ButtonConfig touchConfig;
+     touchConfig.pinNumber = BUTTON_PIN_TOUCH;
+     touchConfig.activeLow = true;
+@@ -253,8 +271,13 @@ void InputBroker::Init()
+         BaseType_t higherWake = 0;
+         concurrency::mainDelay.interruptFromISR(&higherWake);
+     };
++#ifdef WEARABLE_HELP_PIN
++    touchConfig.singlePress = INPUT_BROKER_USER_PRESS;
++    touchConfig.suppressLeadUpSound = true;
++#else
+     touchConfig.singlePress = TOUCH_SINGLEPRESS;
+     touchConfig.longPress = TOUCH_LONGPRESS;
++#endif
+ #if HAS_BACKLIGHT
+     // Touch pad drives the backlight on devices that have one
+     touchConfig.longPress = INPUT_BROKER_NONE;
+@@ -292,6 +315,24 @@ void InputBroker::Init()
+     TouchButtonThread->initButton(touchConfig);
+ #endif
+ 
++#ifdef WEARABLE_CHECK_IN_REPLY_PIN
++    static auto *checkInButton = new ButtonThread("CheckInReplyButton");
++    ButtonConfig replyConfig(WEARABLE_CHECK_IN_REPLY_PIN);
++    replyConfig.activeLow = true;
++    replyConfig.activePullup = true;
++    replyConfig.pullupSense = pullup_sense;
++    replyConfig.singlePress = INPUT_BROKER_USER_PRESS;
++    replyConfig.suppressLeadUpSound = true;
++    replyConfig.intRoutine = []() {
++        checkInButton->userButton.tick();
++        checkInButton->setIntervalFromNow(0);
++        runASAP = true;
++        BaseType_t higherWake = 0;
++        concurrency::mainDelay.interruptFromISR(&higherWake);
++    };
++    checkInButton->initButton(replyConfig);
++#endif
++
+ #if defined(CANCEL_BUTTON_PIN)
+     // Buttons. Moved here cause we need NodeDB to be initialized
+     CancelButtonThread = new ButtonThread("CancelButton");
+diff --git a/src/mesh/NodeDB.cpp b/src/mesh/NodeDB.cpp
+index e0647a128..dd4012b0b 100644
+--- a/src/mesh/NodeDB.cpp
++++ b/src/mesh/NodeDB.cpp
+@@ -2383,6 +2383,8 @@ void NodeDB::installDefaultDeviceState()
+     pickNewNodeNum(); // based on macaddr now
+ #ifdef USERPREFS_CONFIG_OWNER_LONG_NAME
+     snprintf(owner.long_name, sizeof(owner.long_name), (const char *)USERPREFS_CONFIG_OWNER_LONG_NAME);
++#elif defined(WEARABLE)
++    snprintf(owner.long_name, sizeof(owner.long_name), "Wearable %08x", getNodeNum());
+ #else
+     snprintf(owner.long_name, sizeof(owner.long_name), "Meshtastic %04x", getNodeNum() & 0x0ffff);
+ #endif
+@@ -3840,11 +3842,10 @@ void NodeDB::updatePosition(uint32_t nodeId, const meshtastic_Position &p, RxSou
+ 
+             setLocalPosition(p);
+             slot = TypeConversions::ConvertToPositionLite(p);
+-        } else if ((p.time > 0) && !p.latitude_i && !p.longitude_i && !p.timestamp && !p.location_source) {
+-            // FIXME SPECIAL TIME SETTING PACKET FROM EUD TO RADIO
+-            // (stop-gap fix for issue #900)
+-            LOG_DEBUG("updatePosition SPECIAL time setting time=%u", p.time);
+-            slot.time = p.time;
++        } else if (!p.latitude_i && !p.longitude_i) {
++            // A remote clock or no-fix report cannot replace the last known coordinates.
++            if (p.time && ((!slot.latitude_i && !slot.longitude_i) || (!p.timestamp && !p.location_source)))
++                slot.time = p.time;
+         } else {
+             // Be careful to only update fields that have been set by the REMOTE sender
+             // A lot of position reports don't have time populated.  In that case, be careful to not blow away the time we
+diff --git a/src/modules/ExternalNotificationModule.cpp b/src/modules/ExternalNotificationModule.cpp
+index 704813c1b..b499ee547 100644
+--- a/src/modules/ExternalNotificationModule.cpp
++++ b/src/modules/ExternalNotificationModule.cpp
+@@ -27,6 +27,19 @@
+ #include "mesh/Throttle.h"
+ #include "mesh/generated/meshtastic/rtttl.pb.h"
+ #include <Arduino.h>
++#include <cstring>
++
++#ifdef WEARABLE
++#include <strings.h>
++#if !MESHTASTIC_EXCLUDE_BLUETOOTH
++#include "nimble/NimbleBluetooth.h"
++#endif
++#endif
++
++#if defined(WEARABLE_CHECK_IN_REPLY_PIN) && defined(FSCom)
++#include "SafeFile.h"
++#include "power/PowerHAL.h"
++#endif
+ 
+ #if HAS_LIBNOTIFY
+ #include "meshUtils.h"
+@@ -75,6 +88,23 @@ meshtastic_RTTTLConfig rtttlConfig;
+ static const char *rtttlConfigFile = "/prefs/ringtone.proto";
+ #endif
+ 
++#if defined(WEARABLE_CHECK_IN_REPLY_PIN) && defined(FSCom)
++static constexpr char WEARABLE_LEADER_FILE[] = "/prefs/wearable-leader.dat";
++#endif
++
++#ifdef WEARABLE
++static bool wearablePhoneConnected()
++{
++#if !MESHTASTIC_EXCLUDE_BLUETOOTH
++    return nimbleBluetooth && nimbleBluetooth->isConnected();
++#else
++    return false;
++#endif
++}
++
++static constexpr uint32_t WEARABLE_CHECK_IN_COLOR = 0x0000FF;
++#endif
++
+ ExternalNotificationModule *externalNotificationModule;
+ 
+ bool externalCurrentState[3] = {};
+@@ -103,21 +133,25 @@ int32_t ExternalNotificationModule::runOnce()
+         // isNagging is the armed flag; nagCycleCutoff is only a deadline while it is set, so
+         // short-circuit before the comparison. `millis() + durationMs` can land on any value.
+         const bool nagWindowExpired = !isNagging || Throttle::deadlinePassed(nagCycleCutoff);
++        bool keepCheckInLed = false;
++#ifdef WEARABLE
++        keepCheckInLed = checkInPending;
++#endif
+         if (nagWindowExpired && !isRtttlPlaying) {
+-            // Turn off external notification immediately when timeout is reached, regardless of song state
+-            ExternalNotificationModule::stopNow();
+-            isNagging = false;
+-            return INT32_MAX; // save cycles till we're needed again
++            if (isNagging || !keepCheckInLed)
++                stopNow();
++            if (!keepCheckInLed)
++                return INT32_MAX;
+         }
+ 
+-        // If the output is turned on, turn it back off after the given period of time.
+-        if (isNagging) {
++        if (isNagging || keepCheckInLed) {
+             delay = (moduleConfig.external_notification.output_ms ? moduleConfig.external_notification.output_ms
+                                                                   : EXT_NOTIFICATION_MODULE_OUTPUT_MS);
+-            // externalTurnedOn[] is when each output was last toggled, so these are intervals.
+             if (Throttle::hasElapsed(externalTurnedOn[0], delay)) {
+                 setExternalState(0, !getExternal(0));
+             }
++        }
++        if (isNagging) {
+             if (Throttle::hasElapsed(externalTurnedOn[1], delay)) {
+                 setExternalState(1, !getExternal(1));
+             }
+@@ -253,7 +287,11 @@ void ExternalNotificationModule::setExternalState(uint8_t index, bool on)
+ 
+ #endif
+ #ifdef NEOPIXEL_STATUS_NOTIFICATION_PIN
++#ifdef WEARABLE
++        notificationPixel.setPixelColor(0, on ? wearableAlertColor : 0);
++#else
+         notificationPixel.setPixelColor(0, on ? NEOPIXEL_STATUS_NOTIFICATION_COLOR : 0);
++#endif
+         notificationPixel.show();
+ #endif
+         break;
+@@ -315,6 +353,15 @@ void ExternalNotificationModule::stopNow()
+     // Turn off all outputs
+     LOG_INFO("Turning off setExternalStates");
+     for (int i = 0; i < 3; i++) {
++#ifdef WEARABLE
++        if (i == 0 && checkInPending) {
++            if (wearableAlertColor != WEARABLE_CHECK_IN_COLOR) {
++                wearableAlertColor = WEARABLE_CHECK_IN_COLOR;
++                setExternalState(0, getExternal(0));
++            }
++            continue;
++        }
++#endif
+         setExternalState(i, false);
+         externalTurnedOn[i] = 0;
+     }
+@@ -327,6 +374,10 @@ void ExternalNotificationModule::stopNow()
+     // Clearing isNagging disarms the cycle; nagCycleCutoff is never read without it.
+     isNagging = false;
+     buzzerShouldAlert = false;
++#ifdef WEARABLE
++    if (!checkInPending)
++        wearableAlertColor = 0;
++#endif
+ 
+ #ifdef HAS_I2S
+     // GPIO0 is used as mclk for I2S audio and set to OUTPUT by the sound library
+@@ -341,6 +392,18 @@ ExternalNotificationModule::ExternalNotificationModule()
+     : SinglePortModule("ExternalNotificationModule", meshtastic_PortNum_TEXT_MESSAGE_APP),
+       concurrency::OSThread("ExternalNotification")
+ {
++#if defined(WEARABLE_CHECK_IN_REPLY_PIN) && defined(FSCom)
++    {
++        concurrency::LockGuard guard(spiLock);
++        auto file = FSCom.open(WEARABLE_LEADER_FILE, FILE_O_READ);
++        uint32_t route[2] = {};
++        if (file && file.read(reinterpret_cast<uint8_t *>(route), sizeof(route)) == sizeof(route) &&
++            route[0] != 0 && !isBroadcast(route[0]) && route[0] != nodeDB->getNodeNum() && route[1] < MAX_NUM_CHANNELS) {
++            checkInSender = route[0];
++            checkInChannel = route[1];
++        }
++    }
++#endif
+     /*
+         Uncomment the preferences below if you want to use the module
+         without having to configure it from the PythonAPI or WebUI.
+@@ -431,6 +494,48 @@ ExternalNotificationModule::ExternalNotificationModule()
+ 
+ ProcessMessage ExternalNotificationModule::handleReceived(const meshtastic_MeshPacket &mp)
+ {
++#ifdef WEARABLE
++    if (isFromUs(&mp) || (!isBroadcast(mp.to) && !isToUs(&mp)))
++        return ProcessMessage::CONTINUE;
++
++    const auto &payload = mp.decoded.payload;
++    const size_t textSize = payload.size - (payload.size && payload.bytes[payload.size - 1] == ASCII_BELL);
++    const auto matches = [&payload, textSize](const char *text) {
++        return strlen(text) == textSize && strncasecmp(reinterpret_cast<const char *>(payload.bytes), text, textSize) == 0;
++    };
++
++    const bool emergency = !isBroadcast(mp.to) && matches("Need help");
++    const bool checkIn = !wearablePhoneConnected() && mp.decoded.portnum == meshtastic_PortNum_TEXT_MESSAGE_APP &&
++                         (matches("Check in") || matches("Check-in"));
++    if (!emergency && !checkIn)
++        return ProcessMessage::CONTINUE;
++
++#ifdef FSCom
++    const bool routeChanged = checkIn && (checkInSender != getFrom(&mp) || checkInChannel != mp.channel);
++#endif
++    if (checkIn) {
++        checkInSender = getFrom(&mp);
++        checkInChannel = mp.channel;
++    }
++    if (moduleConfig.external_notification.enabled && !isSilenced) {
++        checkInPending |= checkIn;
++        wearableAlertColor = emergency ? 0xFF0000 : WEARABLE_CHECK_IN_COLOR;
++        armNagCycle();
++        setExternalState(0, true);
++        triggerVibraOutput();
++        setIntervalFromNow(0);
++    }
++#if defined(WEARABLE_CHECK_IN_REPLY_PIN) && defined(FSCom)
++    if (routeChanged && powerHAL_isPowerLevelSafe()) {
++        const uint32_t route[] = {checkInSender, checkInChannel};
++        SafeFile file(WEARABLE_LEADER_FILE, true);
++        const size_t written = file.write(reinterpret_cast<const uint8_t *>(route), sizeof(route));
++        if (!file.close() || written != sizeof(route))
++            LOG_WARN("Unable to save wearable leader");
++    }
++#endif
++    return ProcessMessage::CONTINUE;
++#else
+     // Trigger external notification if enabled and not muted; isSilenced is from temporary mute toggles
+     if (moduleConfig.external_notification.enabled && !isSilenced) {
+         if (!isFromUs(&mp)) {
+@@ -505,6 +610,7 @@ ProcessMessage ExternalNotificationModule::handleReceived(const meshtastic_MeshP
+     }
+ 
+     return ProcessMessage::CONTINUE; // Let others look at this message also if they want
++#endif
+ }
+ 
+ void ExternalNotificationModule::triggerBuzzerOutput()
+@@ -542,7 +648,8 @@ void ExternalNotificationModule::armNagCycle()
+ {
+     const uint32_t durationMs = moduleConfig.external_notification.nag_timeout
+                                     ? moduleConfig.external_notification.nag_timeout * 1000UL
+-                                    : moduleConfig.external_notification.output_ms;
++                                    : (moduleConfig.external_notification.output_ms ? moduleConfig.external_notification.output_ms
++                                                                                   : EXT_NOTIFICATION_MODULE_OUTPUT_MS);
+     nagCycleCutoff = millis() + durationMs;
+     LOG_INFO("Toggling nagCycleCutoff to %lu", nagCycleCutoff);
+     isNagging = true;
+@@ -646,6 +753,34 @@ void ExternalNotificationModule::handleSetRingtone(const char *from_msg)
+ }
+ #endif
+ 
++#ifdef WEARABLE_CHECK_IN_REPLY_PIN
++void ExternalNotificationModule::replyToCheckIn(bool needsHelp)
++{
++    if (wearablePhoneConnected() || !checkInSender)
++        return;
++
++    auto *reply = allocDataPacket();
++    if (!reply)
++        return;
++    reply->to = checkInSender;
++    reply->channel = checkInChannel;
++    reply->want_ack = true;
++    if (needsHelp)
++        reply->priority = meshtastic_MeshPacket_Priority_ALERT;
++    const char *text = needsHelp ? "NEED HELP\x07" : "OK";
++    reply->decoded.payload.size = strlen(text);
++    memcpy(reply->decoded.payload.bytes, text, reply->decoded.payload.size);
++    const auto result = service->sendToMesh(reply, RX_SRC_LOCAL);
++    if (result == ERRNO_OK) {
++        const bool acknowledgedCheckIn = !needsHelp && checkInPending;
++        if (acknowledgedCheckIn)
++            checkInPending = false;
++        if (isNagging || acknowledgedCheckIn)
++            stopNow();
++    }
++}
++#endif
++
+ #if !MESHTASTIC_EXCLUDE_INPUTBROKER
+ int ExternalNotificationModule::handleInputEvent(const InputEvent *event)
+ {
+diff --git a/src/modules/ExternalNotificationModule.h b/src/modules/ExternalNotificationModule.h
+index f11ebe08b..e6477f7c1 100644
+--- a/src/modules/ExternalNotificationModule.h
++++ b/src/modules/ExternalNotificationModule.h
+@@ -61,6 +61,14 @@ class ExternalNotificationModule : public SinglePortModule, private concurrency:
+         CallbackObserver<ExternalNotificationModule, const InputEvent *>(this, &ExternalNotificationModule::handleInputEvent);
+ #endif
+     uint32_t output = 0;
++#ifdef WEARABLE_CHECK_IN_REPLY_PIN
++    uint32_t checkInSender = 0;
++    uint8_t checkInChannel = 0;
++#endif
++#ifdef WEARABLE
++    uint32_t wearableAlertColor = 0;
++    bool checkInPending = false;
++#endif
+ 
+ #ifdef NEOPIXEL_STATUS_NOTIFICATION_PIN
+     Adafruit_NeoPixel notificationPixel = Adafruit_NeoPixel(1, NEOPIXEL_STATUS_NOTIFICATION_PIN, NEOPIXEL_STATUS_TYPE);
+@@ -90,6 +98,9 @@ class ExternalNotificationModule : public SinglePortModule, private concurrency:
+     bool nagging();
+ 
+     void stopNow();
++#ifdef WEARABLE_CHECK_IN_REPLY_PIN
++    void replyToCheckIn(bool needsHelp);
++#endif
+ 
+     // Fire the configured message outputs for a non-message event such as a geofence crossing.
+     void startNotification();
+diff --git a/test/test_nodedb_v25_roundtrip/test_main.cpp b/test/test_nodedb_v25_roundtrip/test_main.cpp
+index 64adc5329..6a440ca08 100644
+--- a/test/test_nodedb_v25_roundtrip/test_main.cpp
++++ b/test/test_nodedb_v25_roundtrip/test_main.cpp
+@@ -320,6 +320,19 @@ static void test_fullRoundTrip_headerAndSatelliteFidelity(void)
+     pos.location_source = meshtastic_Position_LocSource_LOC_INTERNAL;
+     pos.precision_bits = 32;
+     nodeDB->updatePosition(P, pos);
++
++    // A remote no-fix report can carry GPS source and time without a location.
++    // Its metadata must leave the saved position intact across the disk round trip.
++    meshtastic_Position noFix = meshtastic_Position_init_zero;
++    noFix.time = pos.time + 10;
++    noFix.timestamp = noFix.time;
++    noFix.location_source = meshtastic_Position_LocSource_LOC_INTERNAL;
++    nodeDB->updatePosition(P, noFix);
++    meshtastic_PositionLite cached;
++    TEST_ASSERT_TRUE(nodeDB->copyNodePosition(P, cached));
++    TEST_ASSERT_EQUAL_INT32(pos.latitude_i, cached.latitude_i);
++    TEST_ASSERT_EQUAL_INT32(pos.longitude_i, cached.longitude_i);
++    TEST_ASSERT_EQUAL_UINT32(pos.time, cached.time);
+ #endif
+ 
+     addUserNode(T, 0x12);
+diff --git a/variants/esp32s3/WEARABLE/pins_arduino.h b/variants/esp32s3/WEARABLE/pins_arduino.h
+new file mode 100644
+index 000000000..a542560b3
+--- /dev/null
++++ b/variants/esp32s3/WEARABLE/pins_arduino.h
+@@ -0,0 +1,17 @@
++#ifndef Pins_Arduino_h
++#define Pins_Arduino_h
++
++#include <stdint.h>
++
++#define USB_VID 0x303A
++#define USB_PID 0x1001
++
++static const uint8_t SDA = 1;
++static const uint8_t SCL = 8;
++
++static const uint8_t SS   = 9;
++static const uint8_t MOSI = 11;
++static const uint8_t MISO = 13;
++static const uint8_t SCK  = 12;
++
++#endif /* Pins_Arduino_h */
+\ No newline at end of file
+diff --git a/variants/esp32s3/WEARABLE/platformio.ini b/variants/esp32s3/WEARABLE/platformio.ini
+new file mode 100644
+index 000000000..a2934ae02
+--- /dev/null
++++ b/variants/esp32s3/WEARABLE/platformio.ini
+@@ -0,0 +1,12 @@
++[env:WEARABLE]
++extends = esp32s3_base
++board = esp32-s3-devkitc-1
++board_level = extra
++build_flags = 
++  ${esp32s3_base.build_flags}
++  -D WEARABLE
++  -D PRIVATE_HW
++  -I variants/esp32s3/WEARABLE
++lib_deps =
++  ${esp32s3_base.lib_deps}
++  adafruit/Adafruit DRV2605 Library@^1.2.4
+\ No newline at end of file
+diff --git a/variants/esp32s3/WEARABLE/variant.cpp b/variants/esp32s3/WEARABLE/variant.cpp
+new file mode 100644
+index 000000000..818bc0603
+--- /dev/null
++++ b/variants/esp32s3/WEARABLE/variant.cpp
+@@ -0,0 +1,10 @@
++#include "Arduino.h"
++#include "variant.h"
++
++extern "C" {
++void initVariant() {
++    // Enable internal pull-ups for buttons wired to GND without external resistors
++    pinMode(BUTTON_PIN_ALT, INPUT_PULLUP);   // GPIO 4
++    pinMode(BUTTON_PIN_TOUCH, INPUT_PULLUP); // GPIO 5
++}
++}
+\ No newline at end of file
+diff --git a/variants/esp32s3/WEARABLE/variant.h b/variants/esp32s3/WEARABLE/variant.h
+new file mode 100644
+index 000000000..d90a724cb
+--- /dev/null
++++ b/variants/esp32s3/WEARABLE/variant.h
+@@ -0,0 +1,66 @@
++#ifndef _VARIANT_WEARABLE_H_
++#define _VARIANT_WEARABLE_H_
++
++// Hardware Model
++#define HW_VENDOR meshtastic_HardwareModel_PRIVATE_HW
++
++// --- I2C Bus (DRV2605 Haptics) ---
++#define I2C_SDA 1
++#define I2C_SCL 8
++#define HAS_DRV2605 1
++
++// Enable DRV2605 EN pin (GPIO2) via VEXT rail control (Active HIGH)
++#define VEXT_ENABLE 2
++#define VEXT_ON_VALUE HIGH
++
++// --- LoRa Radio (Wio-SX1262) ---
++#define USE_SX1262
++
++#define LORA_SCK 12
++#define LORA_MISO 13
++#define LORA_MOSI 11
++#define LORA_CS 9
++
++#define LORA_RESET 7
++#define LORA_DIO1 15
++#define LORA_BUSY 14
++
++// SX126x Specifics
++#define SX126X_CS LORA_CS
++#define SX126X_DIO1 LORA_DIO1
++#define SX126X_BUSY LORA_BUSY
++#define SX126X_RESET LORA_RESET
++
++// Wio-SX1262 uses DIO3 at 1.8V to power its internal TCXO
++#define SX126X_DIO3_TCXO_VOLTAGE 1.8
++
++// External RF_SW routed to GPIO6 (RX Enable)
++// Note: If TX power is weak/missing, check your RF switch truth table (DIO2 + RXEN)
++#define SX126X_RXEN 6
++#define SX126X_DIO2_AS_RF_SWITCH
++
++// --- GPS (u-blox SAM-M10Q) ---
++// Note: Verify whether your net names GPS_RXD/GPS_TXD are from the ESP32 or GPS perspective
++#define GPS_RX_PIN 18 // Connects to SAM-M10Q TXD
++#define GPS_TX_PIN 17 // Connects to SAM-M10Q RXD
++
++// --- Addressable RGB LED (SK6812MINI) ---
++#define NEOPIXEL_STATUS_NOTIFICATION_PIN 38
++
++// --- Battery voltage sensing ---
++#define BATTERY_PIN 10
++#define ADC_CHANNEL ADC_CHANNEL_9
++
++// --- Pushbuttons ---
++// BOOT PB is hardware-wired to GPIO0 (no define needed)
++// Power ON PB (User Button: wake, long-press shutdown, triple-click GPS)
++#define BUTTON_PIN 3
++#define BUTTON_NEED_PULLUP
++
++// Follower response buttons S1 and S2.
++#define BUTTON_PIN_ALT 4
++#define BUTTON_PIN_TOUCH 5
++#define WEARABLE_CHECK_IN_REPLY_PIN BUTTON_PIN_ALT
++#define WEARABLE_HELP_PIN BUTTON_PIN_TOUCH
++
++#endif
+\ No newline at end of file

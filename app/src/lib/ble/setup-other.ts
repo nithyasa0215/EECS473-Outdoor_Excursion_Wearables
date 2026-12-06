@@ -1,0 +1,144 @@
+import { matchesSetup, type RadioSettings, type RadioSetup } from "../meshtastic/setup";
+import { createTransport } from "./create-transport";
+import { NativeBleTransport } from "./native-transport";
+import type { BlePeer, BleTransport } from "./transport";
+
+/** How long to wait for a radio to send its settings after connecting. */
+const READ_TIMEOUT_MS = 25_000;
+/** After writing, the radio restarts. First try to reach it again after this long... */
+const FIRST_TRY_MS = 3_000;
+/** ...then every this long while it is still restarting... */
+const RETRY_MS = 2_000;
+/** ...and give up this long after the write. */
+const GIVE_UP_MS = 60_000;
+
+export type OtherSetupStep = "connecting" | "applying" | "restarting" | "checking";
+
+export interface SetupTiming {
+  makeTransport?: () => BleTransport;
+  firstTryMs?: number;
+  retryMs?: number;
+  giveUpMs?: number;
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Write the group setup to a radio that is not the connected one, over a short second Bluetooth
+ * connection, so the connected radio stays connected. Lets go once written; the radio restarts.
+ */
+export async function applyToRadio(
+  peer: BlePeer,
+  setup: RadioSetup,
+  onStep: (step: OtherSetupStep) => void,
+  options: SetupTiming = {},
+): Promise<{ nodeId: number }> {
+  const makeTransport = options.makeTransport ?? (() => createTransport("beacon"));
+  onStep("connecting");
+  const radio = await openRadio(peer, makeTransport);
+  try {
+    onStep("applying");
+    if (!radio.transport.applySetup) throw new Error("This phone cannot change radio settings.");
+    await radio.transport.applySetup(setup);
+    return { nodeId: radio.nodeId()! };
+  } finally {
+    radio.close();
+  }
+}
+
+/**
+ * After applyToRadio, connect again as soon as the radio is back from its restart and check that
+ * it now has the setup. Tries shortly after the write and keeps retrying, instead of waiting a
+ * fixed time, so a radio is checked as soon as it is ready.
+ */
+export async function confirmRadio(
+  peer: BlePeer,
+  setup: RadioSetup,
+  onStep: (step: OtherSetupStep) => void,
+  options: SetupTiming = {},
+): Promise<{ nodeId: number; confirmed: boolean }> {
+  const makeTransport = options.makeTransport ?? (() => createTransport("beacon"));
+  const giveUpAt = Date.now() + (options.giveUpMs ?? GIVE_UP_MS);
+  onStep("restarting");
+  await wait(options.firstTryMs ?? FIRST_TRY_MS);
+  for (;;) {
+    try {
+      const radio = await openRadio(peer, makeTransport);
+      onStep("checking");
+      try {
+        const settings = radio.settings();
+        // Setting the first region can give the radio a new node number, so use the one read now.
+        return { nodeId: radio.nodeId()!, confirmed: settings != null && matchesSetup(settings, setup) };
+      } finally {
+        radio.close();
+      }
+    } catch (error) {
+      if (Date.now() + (options.retryMs ?? RETRY_MS) > giveUpAt) {
+        const detail = error instanceof Error ? ` (${error.message})` : "";
+        throw new Error(`The settings were sent, but the radio did not come back after restarting. Check it is on and near the phone${detail}.`);
+      }
+      onStep("restarting");
+      await wait(options.retryMs ?? RETRY_MS);
+    }
+  }
+}
+
+/** Set up one radio and check it: applyToRadio, then confirmRadio. */
+export async function setUpOtherRadio(
+  peer: BlePeer,
+  setup: RadioSetup,
+  onStep: (step: OtherSetupStep) => void,
+  options: SetupTiming = {},
+): Promise<{ nodeId: number; confirmed: boolean }> {
+  const applied = await applyToRadio(peer, setup, onStep, options);
+  const checked = await confirmRadio(peer, setup, onStep, options);
+  return { nodeId: checked.nodeId ?? applied.nodeId, confirmed: checked.confirmed };
+}
+
+/**
+ * Set up several radios with their restarts overlapping: write to one radio at a time, and while
+ * it restarts and is checked, start on the next. Only one radio is written to at once, so
+ * Bluetooth pairing prompts still come one by one. Resolves once every radio is done or failed.
+ */
+export async function setUpRadiosInTurn<T>(
+  items: T[],
+  apply: (item: T) => Promise<boolean>,
+  confirm: (item: T) => Promise<void>,
+): Promise<void> {
+  const checks: Promise<void>[] = [];
+  for (const item of items) {
+    // A failed or skipped write is not checked; the next radio starts straight away.
+    if (await apply(item)) checks.push(confirm(item));
+  }
+  await Promise.allSettled(checks);
+}
+
+/** Connect to one radio without making it the remembered radio, and wait for its settings. */
+async function openRadio(peer: BlePeer, makeTransport: () => BleTransport) {
+  const transport: BleTransport = makeTransport();
+  if (transport instanceof NativeBleTransport) transport.remembers = false;
+  let settings: RadioSettings | null = null;
+  let nodeId: number | null = null;
+  const unsubscribe = transport.subscribe((event) => {
+    if (event.type === "radio-ready") settings = event.settings;
+    if (event.type === "my-node") nodeId = event.id;
+  });
+  const close = () => {
+    unsubscribe();
+    void transport.disconnect().catch(() => undefined);
+  };
+  try {
+    await transport.connect(false, peer);
+    const started = Date.now();
+    while (settings == null || nodeId == null) {
+      if (Date.now() - started > READ_TIMEOUT_MS) {
+        throw new Error("Connected, but the radio did not send its settings. Keep it near the phone and try again.");
+      }
+      await wait(250);
+    }
+  } catch (error) {
+    close();
+    throw error;
+  }
+  return { transport, settings: () => settings, nodeId: () => nodeId, close };
+}

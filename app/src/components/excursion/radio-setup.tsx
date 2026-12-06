@@ -1,0 +1,257 @@
+"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { matchesSetup, presetsForRegion, readConfiguredProfile, regions, validProfile, type MeshProfile, type RadioSetup } from "@/lib/meshtastic/setup";
+import type { useExcursion } from "./use-excursion";
+
+const PROFILE_KEY = "excursion-private-mesh";
+export const LEADER_KEY = "excursion-primary-leader";
+
+/** The group's saved channel, key, region and preset, or null before the first radio is set up. */
+export function readGroupProfile(): MeshProfile | null {
+  return readProfile();
+}
+
+function readProfile(): MeshProfile | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? "null") as MeshProfile | null;
+    return saved && validProfile(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Group settings as one string, so a radio set up with older settings shows as needing setup again. */
+function fingerprint(profile: MeshProfile): string {
+  let hash = 0;
+  for (const byte of profile.key) hash = (hash * 31 + byte) >>> 0;
+  return `${profile.channel}|${profile.region}|${profile.preset}|${hash.toString(16)}`;
+}
+
+const statusKey = (nodeId: number) => `excursion-radio-status-${nodeId}`;
+export const SETUP_STATUS_EVENT = "excursion-setup-status";
+
+/** Save what a setup check found for a radio, as the setup panel does for the connected one. */
+export function recordSetupStatus(nodeId: number, ok: boolean, profile: MeshProfile | null): void {
+  try {
+    const record = JSON.stringify({ ok, fingerprint: ok && profile ? fingerprint(profile) : null });
+    if (localStorage.getItem(statusKey(nodeId)) === record) return;
+    localStorage.setItem(statusKey(nodeId), record);
+    window.dispatchEvent(new Event(SETUP_STATUS_EVENT));
+  } catch {
+    /* storage unavailable: the checklist just shows the radio as not checked */
+  }
+}
+
+/**
+ * What this phone last saw of a radio's setup: "ok" (matched the group), "stale" (matched older
+ * group settings), "needs" (not set up), or null (never checked by this phone).
+ */
+export function radioSetupStatus(nodeId: number): "ok" | "stale" | "needs" | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(statusKey(nodeId)) ?? "null") as
+      { ok: boolean; fingerprint: string | null } | null;
+    if (!saved) return null;
+    if (!saved.ok) return "needs";
+    const profile = readProfile();
+    return profile && saved.fingerprint !== fingerprint(profile) ? "stale" : "ok";
+  } catch {
+    return null;
+  }
+}
+
+export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
+  app: ReturnType<typeof useExcursion>;
+  nodeId: number;
+  children: ReactNode;
+  /**
+   * Where the radio settings of a set-up radio are shown: the Settings screen. The panel itself
+   * stays mounted with the dashboard, so its state is kept while Settings is open.
+   */
+  settingsHost?: HTMLElement | null;
+}) {
+  const settings = app.state.radioSettings;
+  const [profile, setProfile] = useState(readProfile);
+  const [channel, setChannel] = useState(profile?.channel ?? "Excursion");
+  const [region, setRegion] = useState<MeshProfile["region"] | "">(profile?.region ?? "");
+  const [preset, setPreset] = useState<MeshProfile["preset"]>(profile?.preset ?? "LONG_FAST");
+  const [name, setName] = useState<string | null>(null);
+  const [shortName, setShortName] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
+  const [skipped, setSkipped] = useState(false);
+  const expectedKey = `excursion-radio-setup-${nodeId}`;
+  const radioName = name ?? settings?.name ?? "";
+  const radioShortName = shortName ?? settings?.shortName ?? "";
+  const existingProfile = settings && !profile ? readConfiguredProfile(settings) : null;
+  const group = profile ?? existingProfile;
+  const configured = Boolean(settings && group && matchesSetup(settings, {
+    name: settings.name, shortName: settings.shortName, profile: group,
+  }));
+  const waitingForReadback = localStorage.getItem(expectedKey) === "pending";
+  const showDashboard = configured || skipped;
+  const lockedGroup = showDashboard ? null : group;
+
+  useEffect(() => {
+    if (!settings) return;
+    if (!profile) {
+      const existing = readConfiguredProfile(settings);
+      if (existing) localStorage.setItem(PROFILE_KEY, JSON.stringify(existing));
+    }
+    if (configured) localStorage.removeItem(expectedKey);
+  }, [configured, expectedKey, profile, settings]);
+
+  // Remember what was seen, for the setup checklist on the Connect screen. Runs only when the
+  // result changes: `group` is rebuilt on every render, so compare its fingerprint instead.
+  const hasSettings = settings != null;
+  const seenPrint = configured && group ? fingerprint(group) : null;
+  useEffect(() => {
+    if (!hasSettings) return;
+    try {
+      const record = JSON.stringify({ ok: configured, fingerprint: seenPrint });
+      if (localStorage.getItem(statusKey(nodeId)) === record) return;
+      localStorage.setItem(statusKey(nodeId), record);
+      window.dispatchEvent(new Event(SETUP_STATUS_EVENT));
+    } catch {
+      /* storage unavailable: the checklist just shows the radio as not checked */
+    }
+  }, [configured, hasSettings, nodeId, seenPrint]);
+
+  async function apply() {
+    if (busy) return;
+    const next = lockedGroup ?? (region ? {
+      channel, region, preset,
+      key: group?.key ?? Array.from(crypto.getRandomValues(new Uint8Array(32))),
+    } : null);
+    if (!next) return;
+    if (!validProfile(next)) {
+      setNotice("Use 1–11 letters, digits, hyphens or underscores for the channel and select your region.");
+      return;
+    }
+    const setup: RadioSetup = { profile: next, name: radioName, shortName: radioShortName };
+    setBusy(true);
+    setNotice("");
+    try {
+      // Keep the group key before starting so an interrupted setup can be retried with the same key.
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(next));
+      setProfile(next);
+      await app.applySetup(setup);
+      localStorage.setItem(expectedKey, "pending");
+      setNotice("Settings sent. Reconnect after the radio restarts to verify them.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Setup failed. Reconnect and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleSettings() {
+    if (!showSettings && group) {
+      setChannel(group.channel);
+      setRegion(group.region);
+      setPreset(group.preset);
+    }
+    setShowSettings(!showSettings);
+  }
+
+  const formSection = (
+    <section className="panel">
+        <h2>{showDashboard ? "Radio settings" : settings ? "Set up this radio" : "Reading radio settings…"}</h2>
+        {!showDashboard && settings && <p>Apply the same group setup to each radio once, including followers. Reconnect after the radio restarts to verify its settings.</p>}
+        {settings && <ul className="gps-settings">
+          <li>Radio GPS {settings.gpsMode === 1 ? "enabled" : "off"}</li>
+          <li>Fixed position {settings.fixedPosition ? "on" : "off"}</li>
+          <li>Group position sharing {settings.precision === 32 ? "full precision" : settings.precision ? "approximate" : "off"}</li>
+          <li>GPS sampling {settings.gpsUpdateInterval ? `every ${settings.gpsUpdateInterval}s` : "radio default"}</li>
+          <li>Mesh position interval {settings.positionInterval ? `${settings.positionInterval}s` : "radio default"}</li>
+          <li>Smart position updates {settings.smartPosition ? "on" : "off"}</li>
+          <li>Hop limit {settings.hopLimit}</li>
+        </ul>}
+        {settings && <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void apply(); }}>
+          <label>Radio name<input required value={radioName} onChange={(event) => setName(event.target.value)} maxLength={39} /></label>
+          <label>Short name<input required value={radioShortName} onChange={(event) => setShortName(event.target.value)}
+            maxLength={4} pattern="[A-Za-z0-9]{1,4}" /></label>
+          <label>Private channel<input required value={lockedGroup?.channel ?? channel} maxLength={11} readOnly={Boolean(lockedGroup)} onChange={(event) => setChannel(event.target.value)} /></label>
+          <label>Radio region<select required value={lockedGroup?.region ?? region} disabled={Boolean(lockedGroup)} onChange={(event) => {
+            const next = event.target.value as typeof region;
+            setRegion(next);
+            if ((next === "US" && !region) || !presetsForRegion(next).some(([value]) => value === preset)) {
+              setPreset(next === "US" ? "LONG_TURBO" : "LONG_FAST");
+            }
+          }}>
+            <option value="">Choose your region</option>
+            {regions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          <label>Radio range preset<select value={lockedGroup?.preset ?? preset} disabled={Boolean(lockedGroup)} onChange={(event) => setPreset(event.target.value as typeof preset)}>
+            {presetsForRegion(lockedGroup?.region ?? region).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          <p>After changing the preset, apply the same group setup to the leader and every follower so they can hear each other.</p>
+          <p>Excursion keeps one private key on this phone. Applying setup enables live GPS, turns fixed position off, and shares precise positions only on the private group channel.</p>
+          <button disabled={busy || app.busy || app.state.connection !== "connected"}>{busy ? "Applying…" : "Apply group setup"}</button>
+        </form>}
+        {!showDashboard && settings && <button className="secondary" disabled={busy || app.busy} onClick={() => setSkipped(true)}>Continue without applying setup</button>}
+        <p role="status">{notice || (settings && waitingForReadback && !configured ? "Radio settings differ from this phone’s group profile." : "")}</p>
+      </section>
+  );
+  const settingsBlock = (
+    <>
+      <section className="panel">
+        <div className="section-heading">
+          <h2>Radio {nodeId.toString(16).padStart(8, "0")}</h2>
+          <button className="secondary" aria-expanded={showSettings} onClick={toggleSettings}>Radio settings</button>
+        </div>
+      </section>
+      {showSettings && formSection}
+    </>
+  );
+
+  return (
+    <>
+      {!showDashboard && formSection}
+      {showDashboard && (settingsHost ? createPortal(settingsBlock, settingsHost) : settingsBlock)}
+      {showDashboard && children}
+    </>
+  );
+}
+
+export function FollowerReply({ app, nodeId }: { app: ReturnType<typeof useExcursion>; nodeId: number }) {
+  const [leader, setLeader] = useState(() => localStorage.getItem(`excursion-reply-to-${nodeId}`) ?? localStorage.getItem(LEADER_KEY) ?? "");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const request = app.state.lastRequest;
+  const target = /^!?[\da-f]{8}$/i.test(leader) ? Number.parseInt(leader.replace("!", ""), 16) : null;
+  const matchedRequest = request && request.sender === target;
+
+  async function reply(help: boolean) {
+    if (target == null || busy) return;
+    setBusy(true);
+    setNotice("Sending…");
+    try {
+      localStorage.setItem(`excursion-reply-to-${nodeId}`, leader);
+      await app.sendReply(target, help);
+      setNotice(help ? "Help sent to your radio." : "OK sent to your radio.");
+    } catch {
+      setNotice("Could not send the reply to your radio. Check the connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2>Reply to your leader</h2>
+      <div className="setup-form">
+        <label>Leader radio ID<input value={leader} placeholder="!1234abcd" onChange={(event) => setLeader(event.target.value.trim())} /></label>
+        {request && !matchedRequest && <button className="secondary" onClick={() => setLeader(`!${request.sender.toString(16).padStart(8, "0")}`)}>Select last check-in sender</button>}
+      </div>
+      {matchedRequest && <p role="status">Check-in received at {new Date(request.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.</p>}
+      <div className="actions">
+        <button disabled={target == null || target === nodeId || busy || app.busy || app.state.connection !== "connected"} onClick={() => void reply(false)}>I’m OK</button>
+        <button className="help-button" disabled={target == null || target === nodeId || busy || app.busy || app.state.connection !== "connected"} onClick={() => void reply(true)}>I need help</button>
+      </div>
+      <p role="status">{notice}</p>
+    </section>
+  );
+}

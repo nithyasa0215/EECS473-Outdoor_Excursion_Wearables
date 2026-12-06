@@ -1,0 +1,18 @@
+{
+  "appId": "edu.umich.excursion.nithya.checkin",
+  "appName": "Excursion",
+  "webDir": "out",
+  "ios": {
+    "contentInset": "automatic"
+  },
+  "plugins": {
+    "BluetoothLe": {
+      "displayStrings": {
+        "scanning": "Looking for Meshtastic boards…",
+        "cancel": "Cancel",
+        "availableDevices": "Beacons",
+        "noDeviceFound": "No Meshtastic boards found."
+      }
+    }
+  }
+}
