@@ -255,6 +255,10 @@ export function ExcursionApp() {
             {online ? "Connected" : state.connection === "reconnecting" ? "Reconnecting" : state.connection === "scanning" ? "Connecting" : "Offline"}
             {online && connectedName ? ` · ${connectedName}` : ""}
           </span>
+          {online && connectedId != null && state.batteries[connectedId] && (
+            <span className={`topbar-battery${isLowBattery(state.batteries[connectedId]) ? " low" : ""}`}
+              title="Battery of the connected radio">{batteryLabel(state.batteries[connectedId])}</span>
+          )}
           <button className="secondary" onClick={() => setView(showingSettings ? "main" : "settings")}>
             {showingSettings ? "Done" : "Settings"}
           </button>
@@ -658,7 +662,6 @@ function Group({ app, nodeId, roster, settingsHost }: {
     tally.set(label, (tally.get(label) ?? 0) + 1);
     if (distance != null && Boolean(limit) && distance > Number(limit)) tally.set("out of bounds", (tally.get("out of bounds") ?? 0) + 1);
   }
-  const leaderBattery = batteryLabel(state.batteries[nodeId]);
   const summaryLine = rows.length === 0 ? "No followers selected"
     : ["OK", "Needs help", "Waiting", "No reply", "Not sent", "out of bounds", "Not checked in", "Not heard"]
       .filter((label) => tally.get(label))
@@ -696,10 +699,7 @@ function Group({ app, nodeId, roster, settingsHost }: {
         <div className="group-summary">
           <div>
             <h2>Followers <span>· {roster.length} selected</span></h2>
-            <p className="summary-line">{summaryLine}
-              {leaderBattery && <span className={isLowBattery(state.batteries[nodeId]) ? "battery-low" : undefined}>
-                {" · "}Leader {leaderBattery}{isLowBattery(state.batteries[nodeId]) ? " (low)" : ""}</span>}
-            </p>
+            <p className="summary-line">{summaryLine}</p>
           </div>
           <div className="actions">
             <button disabled={!online || app.busy || availableIds.length === 0}
@@ -743,7 +743,7 @@ function Group({ app, nodeId, roster, settingsHost }: {
                       : !node?.fix ? "No GPS fix" : !currentFix ? "Position too old" : "Distance unavailable"}
                   </p>
                   <p className="card-heard">{node?.heardAt != null ? `Heard ${ago(node.heardAt, now)}` : "Not heard yet"}
-                    {battery && <span className={lowBattery ? "battery-low" : undefined}> · {batteryLabel(battery)}</span>}</p>
+                    {battery && <> · <span className={`nowrap${lowBattery ? " battery-low" : ""}`}>{batteryLabel(battery)}</span></>}</p>
                 </div>
                 <button className="card-check-in" disabled={!online || app.busy || !node}
                   onClick={() => void app.checkIn([id])}><Busy active={checkIn?.status === "sending"}>
@@ -751,32 +751,57 @@ function Group({ app, nodeId, roster, settingsHost }: {
               </div>
               <details className="card-details">
                 <summary>Details</summary>
-                <p>{radioDetails(id, node?.heardAt)}</p>
-                <p>{battery
-                  ? `${batteryLabel(battery)}${battery.voltage ? ` · ${battery.voltage.toFixed(2)} V` : ""} · reported ${ago(battery.at, now)}`
-                  : "No battery report yet. Radios send one every 2 minutes once group setup is applied."}</p>
-                {!node?.fix && <p>Waiting for a GPS fix from this follower.</p>}
-                {node?.fix && node.lat != null && node.lon != null && (
-                  <p className="gps-coordinates">{currentFix ? "GPS fix" : "Last known fix"} · {node.lat.toFixed(5)}, {node.lon.toFixed(5)}
-                    {node.positionAt != null && ` · ${new Date(node.positionAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}
-                  </p>
-                )}
-                <p>{distance == null ? "Distance unavailable" : `${Math.round(distance)} m away`}
-                  {bearing != null && ` · ${cardinalLabel(bearing)} (${Math.round(bearing) % 360}° true)`}
-                  {beyond && " · Out of bounds"}
-                </p>
-                {arrow != null && <p>{guideCue(arrow)}</p>}
-                {distance != null && bearing == null && <p>Too close for a reliable direction.</p>}
+                <h4 className="detail-heading">Location</h4>
+                <dl className="detail-list">
+                  <dt>Distance</dt>
+                  <dd>{distance == null ? "Unavailable" : `${Math.round(distance)} m`}
+                    {bearing != null && ` · ${cardinalLabel(bearing)} (${Math.round(bearing) % 360}° true)`}
+                    {beyond && <span className="danger"> · Out of bounds</span>}</dd>
+                  {(arrow != null || (distance != null && bearing == null)) && <>
+                    <dt>Direction</dt>
+                    <dd>{arrow != null ? guideCue(arrow) : "Too close for a reliable direction"}</dd>
+                  </>}
+                  <dt>GPS</dt>
+                  <dd className="gps-coordinates">{node?.fix && node.lat != null && node.lon != null
+                    ? <>{currentFix ? "Live fix" : "Last known fix"}
+                      {node.positionAt != null && ` at ${new Date(node.positionAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}
+                      <br />{node.lat.toFixed(5)}, {node.lon.toFixed(5)}</>
+                    : "Waiting for a GPS fix"}</dd>
+                </dl>
                 {positionRequests[id] && !currentFix && <p role="status" className="working">
                   {positionRequests[id].startsWith("GPS request sent") && <Spinner />}{positionRequests[id]}</p>}
-                {checkIn && <p>Check-in · {checkInLabel(checkIn, now)}{checkIn.reason && ` · ${checkIn.reason}`}</p>}
-                {response && <p className={response.status === "help" ? "danger" : "okay"}>
-                  Last reply · {response.status === "help" ? "Needs help" : "OK"} · {new Date(response.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
-                </p>}
                 <div className="actions">
                   <button className="secondary" disabled={!online || app.busy || !node}
                     onClick={() => void requestFix(id)}>Request GPS fix</button>
                 </div>
+                {(checkIn || response) && <>
+                  <h4 className="detail-heading">Check-in</h4>
+                  <dl className="detail-list">
+                    {checkIn && <>
+                      <dt>Last sent</dt>
+                      <dd>{checkInLabel(checkIn, now)} · {ago(checkIn.sentAt, now)}{checkIn.reason && <><br />{checkIn.reason}</>}</dd>
+                    </>}
+                    {response && <>
+                      <dt>Last reply</dt>
+                      <dd className={response.status === "help" ? "danger" : "okay"}>
+                        {response.status === "help" ? "Needs help" : "OK"} · {new Date(response.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</dd>
+                    </>}
+                  </dl>
+                </>}
+                <h4 className="detail-heading">Radio</h4>
+                <dl className="detail-list">
+                  <dt>Battery</dt>
+                  <dd className={lowBattery ? "danger" : undefined}>{battery
+                    ? <><span className="nowrap">{batteryLabel(battery)}</span>{lowBattery && " · low"}
+                      {battery.voltage ? ` · ${battery.voltage.toFixed(2)} V` : ""} · {ago(battery.at, now)}</>
+                    : "No report yet (sent every 2 min once set up)"}</dd>
+                  <dt>Last heard</dt>
+                  <dd>{node?.heardAt != null
+                    ? `${ago(node.heardAt, now)} (${new Date(node.heardAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})`
+                    : "Not heard yet"}</dd>
+                  <dt>Radio ID</dt>
+                  <dd>{nodeName(id)}</dd>
+                </dl>
               </details>
             </article>
           );

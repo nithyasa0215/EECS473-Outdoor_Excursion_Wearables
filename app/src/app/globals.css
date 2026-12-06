@@ -240,3 +240,16 @@ input:focus, select:focus { border-color: var(--accent-text); box-shadow: 0 0 0 
   /* Keep a still-visible sign of progress: a slow spin instead of none. */
   .spinner { animation: spin 1.6s linear infinite !important; }
 }
+
+/* ---------- Battery and follower details ---------- */
+.nowrap { white-space: nowrap; }
+.topbar-battery { padding: 3px 9px; border-radius: 999px; background: var(--muted-bg); color: var(--text); font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.topbar-battery.low { background: var(--danger-bg); color: var(--danger-fg); }
+.detail-heading { margin: 14px 0 4px; color: var(--kicker); font-size: .72rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.detail-heading:first-of-type { margin-top: 8px; }
+.detail-list { display: grid; grid-template-columns: 84px 1fr; gap: 6px 12px; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: .88rem; }
+.detail-list dt { color: var(--muted); }
+.detail-list dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.detail-list .danger { color: var(--danger-text); }
+.detail-list .okay { color: var(--accent-text); }
+.card-details .actions { margin: 8px 0 0; }
