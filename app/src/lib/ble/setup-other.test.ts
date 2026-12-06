@@ -6,7 +6,7 @@ import {
   BATTERY_REPORT_SECONDS, GPS_BROADCAST_SECONDS, GPS_UPDATE_SECONDS, HOP_LIMIT, type RadioSettings, type RadioSetup,
 } from "../meshtastic/setup.ts";
 import {
-  addPeer, applyProfileToRadio, confirmRadio, peerForNode, renameOtherRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep,
+  addPeer, applyProfileToRadio, findRadios, confirmRadio, peerForNode, renameOtherRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep,
 } from "./setup-other.ts";
 import type { BleEvent, BlePeer, BleTransport } from "./transport.ts";
 
@@ -234,4 +234,53 @@ it("a scanned radio's name is filled in when a later packet carries it", () => {
   // A later packet without a name does not undo it.
   assert.equal(addPeer(peers, { deviceId: "a", name: "Meshtastic" }), peers);
   assert.equal(peerForNode(peers, 0x1001a688)?.deviceId, "a");
+});
+
+describe("findRadios", () => {
+  /** A radio connection whose node number depends on which device it reaches. */
+  function radioByDevice(log: string[], ids: Record<string, number>): BleTransport {
+    let listener: ((event: BleEvent) => void) | null = null;
+    return {
+      async connect(_remembered: boolean, target?: BlePeer) {
+        log.push(`probe ${target!.deviceId}`);
+        const id = ids[target!.deviceId];
+        if (id == null) throw new Error("Device not found");
+        listener?.({ type: "my-node", id });
+        listener?.({ type: "radio-ready", settings: setUpSettings() });
+      },
+      async disconnect() { /* closed */ },
+      async writeCommand() { /* not used */ },
+      subscribe(next) {
+        listener = next;
+        return () => { listener = null; };
+      },
+    } as BleTransport;
+  }
+
+  it("matches by name ending, then connects to unnamed radios to read their numbers, skipping the leader", async () => {
+    const store = new Map<string, string>();
+    Object.assign(globalThis, { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) } });
+    const log: string[] = [];
+    const ids = { lead: 0x10010001, plain: 0x2002b799, gone: 0x44440000, named: 0x3003c0de };
+    const peers: BlePeer[] = [
+      { deviceId: "gone", name: "Meshtastic" },
+      { deviceId: "lead", name: "LEAD_0001" },
+      { deviceId: "named", name: "XY_c0de" },
+      { deviceId: "plain", name: "Meshtastic" },
+    ];
+    const probed: string[] = [];
+    const found = await findRadios(peers, [0x2002b799, 0x3003c0de], ["lead"], (peer) => probed.push(peer.deviceId),
+      { makeTransport: () => radioByDevice(log, ids) });
+    assert.equal(found.get(0x3003c0de)?.deviceId, "named");
+    assert.equal(found.get(0x2002b799)?.deviceId, "plain");
+    assert.deepEqual(probed, ["gone", "plain"]);
+
+    // Next time the remembered device is used, with no connecting.
+    probed.length = 0;
+    const again = await findRadios([{ deviceId: "plain", name: "Meshtastic" }], [0x2002b799], [], (peer) => probed.push(peer.deviceId),
+      { makeTransport: () => radioByDevice(log, ids) });
+    assert.equal(again.get(0x2002b799)?.deviceId, "plain");
+    assert.deepEqual(probed, []);
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+  });
 });

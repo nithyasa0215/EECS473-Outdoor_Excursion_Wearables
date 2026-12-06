@@ -2,7 +2,7 @@
 
 import { Capacitor } from "@capacitor/core";
 import { useEffect, useState } from "react";
-import { applyProfileToRadio, confirmRadio, peerForNode, setUpRadiosInTurn, type OtherSetupStep } from "@/lib/ble/setup-other";
+import { applyProfileToRadio, confirmRadio, findRadios, setUpRadiosInTurn, type OtherSetupStep } from "@/lib/ble/setup-other";
 import type { BlePeer } from "@/lib/ble/transport";
 import { presets, presetsForRegion, regions, validProfile, type MeshProfile, type RadioSetup } from "@/lib/meshtastic/setup";
 import { SETUP_STATUS_EVENT, radioSetupStatus, readGroupProfile, recordSetupStatus, saveGroupProfile } from "./radio-setup";
@@ -117,11 +117,26 @@ export function GroupSettingsPage({ app, radios, leaderId, connectedId, knownPee
     // A fresh scan each time: the list from earlier may hold radios that have since moved away.
     for (const radio of targets) show(radio.id, { kind: "busy", text: "Looking for radios nearby…" });
     const scanned = await app.lookForDevices();
+    const skip = app.connectedPeer ? [app.connectedPeer.deviceId] : [];
+    // Radios matched during the Connect steps count as seen, in case the scan missed them.
+    const nearby = [...scanned, ...targets.flatMap((radio) => {
+      const known = knownPeers.get(radio.id);
+      return known && !scanned.some((peer) => peer.deviceId === known.deviceId) ? [known] : [];
+    })];
+    const found = await findRadios(nearby, targets.map((radio) => radio.id), skip, (peer) => {
+      for (const radio of targets) show(radio.id, { kind: "busy", text: `Checking which radio ${peer.name} is…` });
+    });
+    const seen = scanned.filter((peer) => !skip.includes(peer.deviceId)).map((peer) => peer.name);
     const jobs: Array<{ radio: GroupRadio; peer: BlePeer }> = [];
     for (const radio of targets) {
-      const peer = peerForNode(scanned, radio.id) ?? knownPeers.get(radio.id);
-      if (peer) jobs.push({ radio, peer });
-      else show(radio.id, { kind: "error", message: "Not found nearby. Turn it on, bring it near the phone, and close any other app connected to it (like the Meshtastic app)." });
+      const peer = found.get(radio.id);
+      if (peer) {
+        jobs.push({ radio, peer });
+        show(radio.id, { kind: "busy", text: "Waiting for its turn…" });
+      } else {
+        show(radio.id, { kind: "error", message: `Not found nearby (${seen.length > 0 ? `saw ${seen.join(", ")}` : "no other radios seen"}). `
+          + "Turn it on, bring it near the phone, and close any other app connected to it, like the Meshtastic app." });
+      }
     }
     const written = new Map<number, RadioSetup>();
     const done = new Set<number>();

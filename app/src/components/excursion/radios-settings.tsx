@@ -4,7 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { useEffect, useState } from "react";
 import { batteryLabel, isLowBattery, type BatteryReading } from "@/lib/battery";
 import type { BlePeer } from "@/lib/ble/transport";
-import { peerForNode, renameOtherRadio, type OtherSetupStep } from "@/lib/ble/setup-other";
+import { findRadios, peerForNode, renameOtherRadio, type OtherSetupStep } from "@/lib/ble/setup-other";
 import { validateName } from "@/lib/meshtastic/setup";
 import { shortFrom } from "./set-up-radios";
 import { Spinner } from "./spinner";
@@ -119,7 +119,10 @@ export function RadioPage({ radio, app, connectedId, knownPeers, onRenamed, onRe
       let peer = peerForNode(app.peers, radio.id);
       if (!peer) {
         setStatus({ kind: "busy", step: "finding" });
-        peer = peerForNode(await app.lookForDevices(), radio.id) ?? knownPeers.get(radio.id);
+        const scanned = await app.lookForDevices();
+        const known = knownPeers.get(radio.id);
+        const nearby = known && !scanned.some((item) => item.deviceId === known.deviceId) ? [...scanned, known] : scanned;
+        peer = (await findRadios(nearby, [radio.id], app.connectedPeer ? [app.connectedPeer.deviceId] : [], () => undefined)).get(radio.id);
       }
       if (!peer) {
         setStatus({ kind: "error", message: "Could not find this radio nearby. Turn it on, bring it near the phone, and try again." });

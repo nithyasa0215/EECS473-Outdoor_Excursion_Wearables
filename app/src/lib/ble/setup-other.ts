@@ -223,6 +223,7 @@ async function openRadio(peer: BlePeer, makeTransport: () => BleTransport) {
       }
       await wait(250);
     }
+    rememberRadio(nodeId, peer.deviceId);
   } catch (error) {
     close();
     throw error;
@@ -240,4 +241,71 @@ export function addPeer(peers: BlePeer[], peer: BlePeer): BlePeer[] {
   if (index >= 0 && (peers[index].name === peer.name || peer.name === BLE_NAME_PREFIX)) return peers;
   const next = index >= 0 ? peers.map((item, i) => (i === index ? { ...item, name: peer.name } : item)) : [...peers, peer];
   return next.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const DEVICES_KEY = "excursion-radio-devices";
+
+function readRemembered(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(DEVICES_KEY) ?? "{}") as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+/** Remember which Bluetooth device a radio is, so it can be found again without its name. */
+export function rememberRadio(nodeId: number, deviceId: string): void {
+  try {
+    const saved = readRemembered();
+    if (saved[nodeId] === deviceId) return;
+    // One radio per device: a radio set up again can come back with a new number.
+    for (const [id, device] of Object.entries(saved)) if (device === deviceId) delete saved[id];
+    saved[nodeId] = deviceId;
+    localStorage.setItem(DEVICES_KEY, JSON.stringify(saved));
+  } catch {
+    /* storage unavailable: radios are found by name or by connecting instead */
+  }
+}
+
+/** Connect briefly to a radio and read its node number. */
+export async function identifyRadio(peer: BlePeer, options: SetupTiming = {}): Promise<number> {
+  const radio = await openRadio(peer, options.makeTransport ?? (() => createTransport("beacon")));
+  radio.close();
+  return radio.nodeId()!;
+}
+
+/**
+ * Find the nearby radios for `nodeIds` among scanned `peers`: first by the device remembered for
+ * each radio, then by the ending of its Bluetooth name, and last by connecting to each remaining
+ * radio in turn to read its number. Radios in `skip` (the one already connected) are never tried.
+ */
+export async function findRadios(
+  peers: BlePeer[],
+  nodeIds: number[],
+  skip: string[],
+  onIdentifying: (peer: BlePeer) => void,
+  options: SetupTiming = {},
+): Promise<Map<number, BlePeer>> {
+  const found = new Map<number, BlePeer>();
+  const taken = new Set(skip);
+  const remembered = readRemembered();
+  const take = (id: number, peer: BlePeer | undefined) => {
+    if (!peer || taken.has(peer.deviceId) || found.has(id)) return;
+    found.set(id, peer);
+    taken.add(peer.deviceId);
+  };
+  for (const id of nodeIds) take(id, peers.find((peer) => peer.deviceId === remembered[id]));
+  for (const id of nodeIds) take(id, peerForNode(peers.filter((peer) => !taken.has(peer.deviceId)), id));
+  for (const peer of peers) {
+    if (nodeIds.every((id) => found.has(id))) break;
+    if (taken.has(peer.deviceId)) continue;
+    onIdentifying(peer);
+    try {
+      const id = await identifyRadio(peer, options);
+      if (nodeIds.includes(id)) take(id, peer);
+    } catch {
+      /* Out of reach or busy with another app; the caller reports radios still missing. */
+    }
+  }
+  return found;
 }

@@ -14,7 +14,7 @@ import { Busy, Spinner } from "./spinner";
 import { SetUpRadios } from "./set-up-radios";
 import { RadioPage, RadiosList, type GroupRadio } from "./radios-settings";
 import { GroupSettingsPage, LeaderPage } from "./group-settings";
-import { peerForNode } from "@/lib/ble/setup-other";
+import { findRadios, peerForNode, rememberRadio } from "@/lib/ble/setup-other";
 import { useExcursion } from "./use-excursion";
 const alerts = registerPlugin<{
   enable(): Promise<{ granted: boolean }>;
@@ -141,7 +141,10 @@ export function ExcursionApp() {
   const peersByNode = useRef(new Map<number, BlePeer>());
 
   useEffect(() => {
-    if (connectedId != null && app.connectedPeer) peersByNode.current.set(connectedId, app.connectedPeer);
+    if (connectedId != null && app.connectedPeer) {
+      peersByNode.current.set(connectedId, app.connectedPeer);
+      rememberRadio(connectedId, app.connectedPeer.deviceId);
+    }
     if (connectedId == null && state.followers.length === 0) return;
     setKnown((previous) => {
       const next = { ...previous };
@@ -284,7 +287,10 @@ export function ExcursionApp() {
       return;
     }
     let peer = peersByNode.current.get(id) ?? peerForNode(app.peers, id);
-    if (!peer && Capacitor.isNativePlatform()) peer = peerForNode(await app.lookForDevices(), id);
+    if (!peer && Capacitor.isNativePlatform()) {
+      const skip = app.connectedPeer ? [app.connectedPeer.deviceId] : [];
+      peer = (await findRadios(await app.lookForDevices(), [id], skip, () => undefined)).get(id);
+    }
     if (!peer) return; // Step 5 then says to connect the new leader.
     setPendingLeader(id);
     await app.connectPeer(peer);
