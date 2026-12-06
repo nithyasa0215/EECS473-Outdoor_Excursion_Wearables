@@ -10,6 +10,7 @@ import { bearingDegrees, cardinalLabel, guideCue, haversineMeters, relativeBeari
 import { FollowerReply, LEADER_KEY, RadioSetupPanel, SETUP_STATUS_EVENT, radioSetupStatus } from "./radio-setup";
 import { useRadioCompass } from "./use-radio-compass";
 import { ThemeSetting } from "./theme-setting";
+import { Busy, Spinner } from "./spinner";
 import { SetUpRadios } from "./set-up-radios";
 import { useExcursion } from "./use-excursion";
 const alerts = registerPlugin<{
@@ -249,7 +250,8 @@ export function ExcursionApp() {
           <h1>{showingSettings ? "Settings" : activeScreen === "leader" ? "Leader" : activeScreen === "follower" ? "Follower" : "Connect"}</h1>
         </div>
         <div className="topbar-actions">
-          <span className="connection"><i data-online={online} />
+          <span className="connection">{state.connection === "scanning" || state.connection === "reconnecting"
+            ? <Spinner /> : <i data-online={online} />}
             {online ? "Connected" : state.connection === "reconnecting" ? "Reconnecting" : state.connection === "scanning" ? "Connecting" : "Offline"}
             {online && connectedName ? ` · ${connectedName}` : ""}
           </span>
@@ -266,8 +268,10 @@ export function ExcursionApp() {
       )}
       {activeScreen === "setup" && step === 0 && (
         <section className="panel">
-          <p>Turn on the radio the leader will carry and keep it near the phone. Connect to it here.
-            {state.connection === "scanning" ? " Confirm the Bluetooth PIN if prompted." : ""}</p>
+          <p>Turn on the radio the leader will carry and keep it near the phone. Connect to it here.</p>
+          {state.connection === "scanning" && (
+            <p className="working" role="status"><Spinner />Connecting… Confirm the Bluetooth PIN if prompted.</p>
+          )}
           {connectedId != null && (
             <div className="follower">
               <div><strong>{connectedName ?? nodeName(connectedId)}</strong>
@@ -281,7 +285,7 @@ export function ExcursionApp() {
           )}
           {state.mode === "idle" && <div className="actions">
             <button disabled={app.busy || app.scanning} onClick={() => void (Capacitor.isNativePlatform() ? app.lookForDevices() : app.connectBeacon())}>
-              {app.scanning ? "Scanning…" : "Find radios"}
+              <Busy active={app.scanning}>{app.scanning ? "Scanning…" : "Find radios"}</Busy>
             </button>
             {app.rememberedName && <button className="secondary" disabled={app.busy || app.scanning}
               onClick={() => void app.connectBeacon(true)}>Reconnect {app.rememberedName}</button>}
@@ -300,7 +304,7 @@ export function ExcursionApp() {
         <section className="panel">
           {group.leader != null && leaderReady
             ? <p className="okay">✓ {known[group.leader]?.name ?? nodeName(group.leader)} is set up. Tap Next.</p>
-            : <p>{state.connection === "reconnecting" ? "The leader is restarting. Reconnecting…"
+            : <p className={state.connection === "reconnecting" ? "working" : undefined}>{state.connection === "reconnecting" ? <><Spinner />The leader is restarting. Reconnecting…</>
               : "Connect to the leader to set it up. After setup it restarts; reconnect to check it."}</p>}
           {state.mode === "idle" && !leaderReady && <div className="actions">
             {app.rememberedName && <button disabled={app.busy || app.scanning} onClick={() => void app.connectBeacon(true)}>Reconnect {app.rememberedName}</button>}
@@ -319,7 +323,7 @@ export function ExcursionApp() {
           <p>Turn on each follower radio and keep it near the phone. Select the radios in your group; you set them up and name them next.</p>
           {Capacitor.isNativePlatform() ? <>
             <button className="secondary" disabled={app.busy || app.scanning} onClick={() => void app.lookForDevices()}>
-              {app.scanning ? "Looking…" : "Find radios"}
+              <Busy active={app.scanning}>{app.scanning ? "Looking…" : "Find radios"}</Busy>
             </button>
             {nearby.length === 0 && !app.scanning && <p>No other radios found yet. Turn them on and tap Find radios.</p>}
             {nearby.map((peer) => (
@@ -404,7 +408,8 @@ export function ExcursionApp() {
             {followers.length === 0 && <p>No followers yet. Go back to add them.</p>}
             <div className="actions step-main-action">
               <button disabled={!leaderAvailable || app.busy} onClick={() => void connectLeader()}>
-                {group.leader === connectedId && connectedId != null ? "Open leader dashboard" : "Connect leader and open dashboard"}
+                <Busy active={pendingLeader != null}>{pendingLeader != null ? "Connecting to the leader…"
+                  : group.leader === connectedId && connectedId != null ? "Open leader dashboard" : "Connect leader and open dashboard"}</Busy>
               </button>
             </div>
             {!leaderAvailable && <p>Connect the leader to open its dashboard: go back to step 1 and connect it.</p>}
@@ -698,7 +703,8 @@ function Group({ app, nodeId, roster, settingsHost }: {
           </div>
           <div className="actions">
             <button disabled={!online || app.busy || availableIds.length === 0}
-              onClick={() => void app.checkIn(availableIds)}>Check in with group</button>
+              onClick={() => void app.checkIn(availableIds)}><Busy active={app.sendingCheckIns}>
+                {app.sendingCheckIns ? "Sending check-ins…" : "Check in with group"}</Busy></button>
             {app.sendingCheckIns && <button className="secondary" onClick={app.cancelQueuedCheckIns}>Cancel unsent check-ins</button>}
           </div>
         </div>
@@ -725,7 +731,7 @@ function Group({ app, nodeId, roster, settingsHost }: {
                 <h3>{name}</h3>
                 <span className="card-badges">
                   {lowBattery && <span className="badge waiting">Low battery</span>}
-                  <span className={`badge ${badge.tone}`}>{badge.label}</span>
+                  <span className={`badge ${badge.tone}${badge.label === "Waiting" ? " pending" : ""}`}>{badge.label}</span>
                 </span>
               </div>
               <div className="card-main">
@@ -740,7 +746,8 @@ function Group({ app, nodeId, roster, settingsHost }: {
                     {battery && <span className={lowBattery ? "battery-low" : undefined}> · {batteryLabel(battery)}</span>}</p>
                 </div>
                 <button className="card-check-in" disabled={!online || app.busy || !node}
-                  onClick={() => void app.checkIn([id])}>Check in</button>
+                  onClick={() => void app.checkIn([id])}><Busy active={checkIn?.status === "sending"}>
+                  {checkIn?.status === "sending" ? "Sending…" : "Check in"}</Busy></button>
               </div>
               <details className="card-details">
                 <summary>Details</summary>
@@ -760,7 +767,8 @@ function Group({ app, nodeId, roster, settingsHost }: {
                 </p>
                 {arrow != null && <p>{guideCue(arrow)}</p>}
                 {distance != null && bearing == null && <p>Too close for a reliable direction.</p>}
-                {positionRequests[id] && !currentFix && <p role="status">{positionRequests[id]}</p>}
+                {positionRequests[id] && !currentFix && <p role="status" className="working">
+                  {positionRequests[id].startsWith("GPS request sent") && <Spinner />}{positionRequests[id]}</p>}
                 {checkIn && <p>Check-in · {checkInLabel(checkIn, now)}{checkIn.reason && ` · ${checkIn.reason}`}</p>}
                 {response && <p className={response.status === "help" ? "danger" : "okay"}>
                   Last reply · {response.status === "help" ? "Needs help" : "OK"} · {new Date(response.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}

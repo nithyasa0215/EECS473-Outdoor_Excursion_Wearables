@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { matchesSetup, presetsForRegion, readConfiguredProfile, regions, validProfile, type MeshProfile, type RadioSetup } from "@/lib/meshtastic/setup";
 import type { useExcursion } from "./use-excursion";
+import { Busy, Spinner } from "./spinner";
 
 const PROFILE_KEY = "excursion-private-mesh";
 export const LEADER_KEY = "excursion-primary-leader";
@@ -158,7 +159,7 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
 
   const formSection = (
     <section className="panel">
-        <h2>{showDashboard ? "Radio settings" : settings ? "Set up this radio" : "Reading radio settings…"}</h2>
+        <h2>{showDashboard ? "Radio settings" : settings ? "Set up this radio" : <><Spinner />Reading radio settings…</>}</h2>
         {!showDashboard && settings && <p>Apply the same group setup to each radio once, including followers. Reconnect after the radio restarts to verify its settings.</p>}
         {settings && <ul className="gps-settings">
           <li>Radio GPS {settings.gpsMode === 1 ? "enabled" : "off"}</li>
@@ -190,7 +191,7 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
           </select></label>
           <p>After changing the preset, apply the same group setup to the leader and every follower so they can hear each other.</p>
           <p>Excursion keeps one private key on this phone. Applying setup enables live GPS, turns fixed position off, and shares precise positions only on the private group channel.</p>
-          <button disabled={busy || app.busy || app.state.connection !== "connected"}>{busy ? "Applying…" : "Apply group setup"}</button>
+          <button disabled={busy || app.busy || app.state.connection !== "connected"}><Busy active={busy}>{busy ? "Applying…" : "Apply group setup"}</Busy></button>
         </form>}
         {!showDashboard && settings && <button className="secondary" disabled={busy || app.busy} onClick={() => setSkipped(true)}>Continue without applying setup</button>}
         <p role="status">{notice || (settings && waitingForReadback && !configured ? "Radio settings differ from this phone’s group profile." : "")}</p>
@@ -252,7 +253,7 @@ export function FollowerReply({ app, nodeId }: { app: ReturnType<typeof useExcur
         <button disabled={target == null || target === nodeId || busy || app.busy || app.state.connection !== "connected"} onClick={() => void reply(false)}>I’m OK</button>
         <button className="help-button" disabled={target == null || target === nodeId || busy || app.busy || app.state.connection !== "connected"} onClick={() => void reply(true)}>I need help</button>
       </div>
-      <p role="status">{notice}</p>
+      <p role="status">{busy && <Spinner />}{notice}</p>
     </section>
   );
 }

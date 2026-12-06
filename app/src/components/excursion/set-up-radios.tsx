@@ -5,6 +5,7 @@ import { applyToRadio, confirmRadio, setUpRadiosInTurn, type OtherSetupStep } fr
 import type { BlePeer } from "@/lib/ble/transport";
 import { validateSetup, type MeshProfile, type RadioSetup } from "@/lib/meshtastic/setup";
 import { SETUP_STATUS_EVENT, readGroupProfile, recordSetupStatus } from "./radio-setup";
+import { Busy, Spinner } from "./spinner";
 
 type RowStatus =
   | { kind: "idle" }
@@ -167,7 +168,7 @@ export function SetUpRadios({
         <h2>{title}</h2>
         {profile && rows.length > 1 && (
           <button disabled={busy || runningAll} onClick={() => void setUpAll()}>
-            {runningAll ? "Setting up…" : "Set up all"}
+            <Busy active={runningAll}>{runningAll ? "Setting up…" : "Set up all"}</Busy>
           </button>
         )}
       </div>
@@ -177,7 +178,7 @@ export function SetUpRadios({
         <>
           <p>{intro}</p>
           {showFind && <button className="secondary" disabled={scanning || busy || runningAll} onClick={onScan}>
-            {scanning ? "Looking…" : "Find radios"}
+            <Busy active={scanning}>{scanning ? "Looking…" : "Find radios"}</Busy>
           </button>}
           {rows.length === 0 && !scanning && <p>{empty ?? "No other radios found yet. Turn them on and tap Find radios."}</p>}
           {rows.map((peer) => {
@@ -197,10 +198,10 @@ export function SetUpRadios({
                       onChange={(event) => setShort(peer.deviceId, event.target.value)} />
                   </label>
                   <button disabled={busy || runningAll || !name.trim()} onClick={() => void setUp(peer)}>
-                    {rowBusy ? "Working…" : "Set up"}
+                    <Busy active={rowBusy}>{rowBusy ? "Working…" : "Set up"}</Busy>
                   </button>
                 </div>
-                {row.kind === "busy" && <p role="status">{STEP_TEXT[row.step]}</p>}
+                {row.kind === "busy" && <p role="status" className="working"><Spinner />{STEP_TEXT[row.step]}</p>}
                 {row.kind === "done" && (
                   <p className={row.confirmed ? "okay" : "danger"} role="status">
                     {row.confirmed ? "✓ Set up · added to the group"

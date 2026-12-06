@@ -132,6 +132,8 @@ button.secondary { color: inherit; background: transparent; border-color: var(--
 .peer span { color: var(--accent-text); }
 .distance-form { margin-top: 12px; }
 .distance-form label { flex-basis: 100%; font-size: .9rem; }
+/* 16px or larger: iPhones zoom in on a text box with smaller text, and stay zoomed. */
+input, select, textarea { font-size: 16px; }
 input { width: 115px; padding: 8px; border: 1px solid var(--border-strong); border-radius: 8px; min-height: 44px; background: var(--bg); color: var(--text); }
 .warning { color: var(--warn-text); background: var(--warn-bg); border-color: var(--warn-border); }
 .follower { border-top: 1px solid var(--border); padding: 12px 0; margin-top: 8px; }
@@ -204,3 +206,37 @@ button.link { padding: 0; min-height: 0; background: none; border: 0; color: var
 .choice-row { cursor: pointer; }
 .card-badges { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .battery-low, .panel .battery-low { color: var(--danger-text); font-weight: 700; }
+
+/* ---------- Motion ---------- */
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes pulse { 50% { opacity: .45; } }
+@keyframes alarm-glow { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--alarm-border) 35%, transparent); } }
+@keyframes nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+
+.spinner { display: inline-block; width: .95em; height: .95em; margin-right: .5em; vertical-align: -.13em;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .75s linear infinite; }
+.connection .spinner { width: .7rem; height: .7rem; margin-right: .4rem; color: var(--dot-offline); }
+.working, .panel .working { color: var(--text); font-weight: 600; }
+.badge.pending { animation: pulse 1.4s ease-in-out infinite; }
+
+button { transition: transform .12s ease, filter .15s ease, background-color .2s ease, box-shadow .2s ease; }
+button:not(:disabled):not(.link) { box-shadow: 0 1px 0 rgb(0 0 0 / .12); }
+button:not(:disabled):hover { filter: brightness(1.06); }
+button:not(:disabled):active { transform: scale(.95); filter: brightness(.9); box-shadow: none; }
+button.secondary:not(:disabled):active { background: var(--muted-bg); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+input, select { transition: border-color .15s ease, box-shadow .15s ease; }
+input:focus, select:focus { border-color: var(--accent-text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-text) 25%, transparent); outline: none; }
+
+.panel, .follower-card, .warning, .step-title, .setup-row { animation: rise .25s ease-out both; }
+.urgent { animation: rise .25s ease-out both, nudge .35s ease-in-out .25s 2; }
+.follower-card.alarm { animation: rise .25s ease-out both, alarm-glow 1.6s ease-in-out infinite; }
+.badge, .follower-card, .setup-row p { transition: background-color .25s ease, color .25s ease, border-color .25s ease; }
+.peer:not(:disabled):active { transform: scale(.98); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  /* Keep a still-visible sign of progress: a slow spin instead of none. */
+  .spinner { animation: spin 1.6s linear infinite !important; }
+}
