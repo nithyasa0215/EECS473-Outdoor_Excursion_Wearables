@@ -2,7 +2,9 @@ Hi, EECS 473 staff (or anyone else interested in our project)!
 
 Our project was to create outdoor excursion wearables that can be used by anyone who wants to check in on a group to help keep them safe or find someone within a given range (~700 m in our testing) using their phone's built-in compass and distance calculated from GPS coordinates shared over LoRa. Each group sets a leader, and they can have up to four followers (given our budget). The leader can then check in on the followers or find them by following the direction shown in the app! We hope this project can help families, hiking groups, and maybe even pets stay safe during their outdoor excursions.
 
-<img width="324" height="259" alt="Screenshot 2026-12-05 at 10 38 41 PM" src="https://github.com/user-attachments/assets/c86e6214-670c-403e-b939-2198ad4ed941" />
+<p align="center">
+  <img width="324" height="259" alt="Screenshot 2026-12-05 at 10 38 41 PM" src="https://github.com/user-attachments/assets/c86e6214-670c-403e-b939-2198ad4ed941" />
+</p>
 
 Meshtastic uses LoRa, a low-power, long-range wireless communication technology. Our project uses GPS to determine a set of coordinates for each wearable, and then calculates how far apart they are using the Haversine formula. LoRa is used to send GPS fixes to the leader's wearable, which then sends those values to the leader's phone over BLE. After getting a GPS fix from both wearables, the application uses the Haversine formula to calculate distance and the phone's built-in compass to orient the direction shown on screen. LoRa is also used to send check-ins to each of the followers. A follower's blue LED flashes when they receive a check-in. The follower confirms that they are doing OK by pressing the S1 button. In an emergency, if a follower needs help, they can press the S2 button to send an alert over LoRa to the leader's wearable. The alert then appears on the leader's phone.
 
