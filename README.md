@@ -16,7 +16,7 @@ We have a `WEARABLE` patch that you can apply to the Meshtastic firmware. It inc
 
 The app has five main parts: screens and controls, app state, Bluetooth transport, the Meshtastic protocol, and distance, direction, and alerts. The screens and controls are connected to the app state, which works like a state machine and lets us control what the app shows. The Bluetooth transport lets us connect to our leader device via BLE, and Capacitor provides the native Bluetooth bridge. `link.ts` turns actions into Meshtastic commands for sending a check-in, requesting a GPS fix, or writing settings. It also interprets incoming packets. `setup.ts` describes the shared group settings. `geo.ts` calculates distance using the Haversine formula. The dashboard uses fresh radio GPS fixes for distance and the device's compass to orient the arrow. The Swift code provides native heading and notifications!
 
-## Our six different packets and what they include
+Packets that our application uses:
 
 | Packet type | What it contains | How Excursion uses it |
 | --- | --- | --- |
