@@ -6,7 +6,7 @@ import type { BleEvent } from "../ble/transport";
 
 import {
   BATTERY_REPORT_SECONDS, GPS_BROADCAST_SECONDS, GPS_UPDATE_SECONDS, HOP_LIMIT, SMART_DISTANCE_METERS, SMART_INTERVAL_SECONDS,
-  validateSetup, type RadioSetup,
+  validateName, validateSetup, type RadioSetup,
 } from "./setup";
 
 const FIRST_NODE = 4;
@@ -317,6 +317,18 @@ export class MeshLink {
     }
     // Commit can immediately drop Bluetooth to restart the radio.
     await this.sendAdmin({ case: "commitEditSettings", value: true }, false);
+  }
+
+  /**
+   * Change only the radio's name. The radio announces the new name over LoRa, saves it, and
+   * restarts a few seconds later, so the link drops and reconnects.
+   */
+  async rename(name: string, shortName: string): Promise<void> {
+    validateName(name, shortName);
+    if (!this.deviceReady || !this.myNode || !this.owner) throw new Error("Wait for the radio to finish loading its settings.");
+    await this.sendAdmin({ case: "setOwner", value: create(Protobuf.Mesh.UserSchema, {
+      longName: name.trim(), shortName,
+    }) }, false);
   }
 
   private async refreshConfiguration(): Promise<void> {

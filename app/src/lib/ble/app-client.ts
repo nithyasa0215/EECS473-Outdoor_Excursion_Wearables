@@ -230,6 +230,13 @@ export class ExcursionAppClient {
     await this.transport.applySetup(setup);
   }
 
+  async rename(name: string, shortName: string): Promise<void> {
+    if (this.state.connection !== "connected" || !this.transport?.rename) {
+      throw new Error("Connect the radio before renaming it.");
+    }
+    await this.transport.rename(name, shortName);
+  }
+
   async requestPosition(targetId: number): Promise<void> {
     if (this.state.connection !== "connected" || !this.transport?.requestPosition) {
       throw new Error("Connect the leader radio before requesting a position.");

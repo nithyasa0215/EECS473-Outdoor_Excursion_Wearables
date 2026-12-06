@@ -284,3 +284,8 @@ input:focus, select:focus { border-color: var(--accent-text); box-shadow: 0 0 0 
 .back-link { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 10px -4px; padding: 4px 8px; min-height: 36px;
   background: transparent; color: var(--accent-text); border: 0; box-shadow: none !important; font-weight: 600; }
 .back-link span { font-size: 1.5rem; line-height: 1; }
+.row-sub { display: block; color: var(--muted); font-size: .8rem; font-weight: 400; }
+.rename-form { margin-top: 0; }
+button.danger-button { color: var(--danger-text); border-color: var(--danger-text); }
+.row-icon { color: #fff; }
+.panel > .detail-list:only-child { padding: 0; border: 0; background: none; }

@@ -57,6 +57,18 @@ export async function confirmRadio(
   onStep: (step: OtherSetupStep) => void,
   options: SetupTiming = {},
 ): Promise<{ nodeId: number; confirmed: boolean }> {
+  return afterRestart(peer, onStep, options, (settings, nodeId) =>
+    // Setting the first region can give the radio a new node number, so use the one read now.
+    ({ nodeId, confirmed: settings != null && matchesSetup(settings, setup) }));
+}
+
+/** Reconnect once the radio is back from a restart, and read it. Retries until GIVE_UP_MS. */
+async function afterRestart<T>(
+  peer: BlePeer,
+  onStep: (step: OtherSetupStep) => void,
+  options: SetupTiming,
+  read: (settings: RadioSettings | null, nodeId: number) => T,
+): Promise<T> {
   const makeTransport = options.makeTransport ?? (() => createTransport("beacon"));
   const giveUpAt = Date.now() + (options.giveUpMs ?? GIVE_UP_MS);
   onStep("restarting");
@@ -66,9 +78,7 @@ export async function confirmRadio(
       const radio = await openRadio(peer, makeTransport);
       onStep("checking");
       try {
-        const settings = radio.settings();
-        // Setting the first region can give the radio a new node number, so use the one read now.
-        return { nodeId: radio.nodeId()!, confirmed: settings != null && matchesSetup(settings, setup) };
+        return read(radio.settings(), radio.nodeId()!);
       } finally {
         radio.close();
       }
@@ -82,6 +92,48 @@ export async function confirmRadio(
     }
   }
 }
+
+/**
+ * Rename a radio that is not the connected one, over a short second Bluetooth connection, and
+ * check the new name after it restarts. Refuses if the radio reached is not `nodeId`.
+ */
+export async function renameOtherRadio(
+  peer: BlePeer,
+  nodeId: number,
+  name: string,
+  shortName: string,
+  onStep: (step: OtherSetupStep) => void,
+  options: SetupTiming = {},
+): Promise<{ confirmed: boolean }> {
+  const makeTransport = options.makeTransport ?? (() => createTransport("beacon"));
+  onStep("connecting");
+  const radio = await openRadio(peer, makeTransport);
+  try {
+    if (radio.nodeId() !== nodeId) {
+      throw new Error(`${peer.name} is a different radio (${hexId(radio.nodeId()!)}), not ${hexId(nodeId)}.`);
+    }
+    onStep("applying");
+    if (!radio.transport.rename) throw new Error("This phone cannot change radio settings.");
+    await radio.transport.rename(name, shortName);
+  } finally {
+    radio.close();
+  }
+  return afterRestart(peer, onStep, options, (settings) => ({
+    confirmed: settings != null && settings.name === name.trim() && settings.shortName === shortName,
+  }));
+}
+
+/**
+ * The nearby radio that is probably `nodeId`. A radio's Bluetooth name ends in the last 4 hex
+ * digits of its node number ("ANA_a688", "Meshtastic_a688"); renameOtherRadio checks the
+ * number after connecting, since two radios can share those digits.
+ */
+export function peerForNode(peers: BlePeer[], nodeId: number): BlePeer | undefined {
+  const suffix = `_${(nodeId & 0xffff).toString(16).padStart(4, "0")}`;
+  return peers.find((peer) => peer.name.toLowerCase().endsWith(suffix));
+}
+
+const hexId = (id: number) => `!${(id >>> 0).toString(16).padStart(8, "0")}`;
 
 /** Set up one radio and check it: applyToRadio, then confirmRadio. */
 export async function setUpOtherRadio(

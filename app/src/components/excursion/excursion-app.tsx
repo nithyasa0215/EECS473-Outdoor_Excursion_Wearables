@@ -12,6 +12,7 @@ import { useRadioCompass } from "./use-radio-compass";
 import { ThemeSetting } from "./theme-setting";
 import { Busy, Spinner } from "./spinner";
 import { SetUpRadios } from "./set-up-radios";
+import { RadioPage, RadiosList, type GroupRadio } from "./radios-settings";
 import { useExcursion } from "./use-excursion";
 const alerts = registerPlugin<{
   enable(): Promise<{ granted: boolean }>;
@@ -118,6 +119,8 @@ export function ExcursionApp() {
   const [settingsHost, setSettingsHost] = useState<HTMLDivElement | null>(null);
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [themeLabel, setThemeLabel] = useState("Follow phone");
+  const [selectedRadio, setSelectedRadio] = useState<number | null>(null);
+  const mounted = useMounted();
   // Each Settings page is a host element that its owner (the dashboard or the radio panel) fills.
   const [distanceHost, setDistanceHost] = useState<HTMLDivElement | null>(null);
   const [compassHost, setCompassHost] = useState<HTMLDivElement | null>(null);
@@ -244,6 +247,18 @@ export function ExcursionApp() {
   }
 
   const showingSettings = view === "settings";
+  const groupRadios: GroupRadio[] = [...group.radios].sort((a, b) => Number(b === group.leader) - Number(a === group.leader))
+    .map((id) => {
+      const follower = state.followers.find((item) => item.id === id);
+      return {
+        id,
+        name: (id === connectedId ? connectedName : undefined) ?? known[id]?.name ?? follower?.name,
+        leader: id === group.leader,
+        heardAt: follower?.heardAt ?? known[id]?.heardAt,
+        battery: state.batteries[id],
+      };
+    });
+  const selected = groupRadios.find((radio) => radio.id === selectedRadio);
   const radioSetUp = connectedId != null && radioSetupStatus(connectedId) === "ok";
   // Read again each time Settings renders, so a newly saved limit shows on its row.
   const savedDistance = showingSettings && connectedId != null && typeof localStorage !== "undefined"
@@ -256,7 +271,8 @@ export function ExcursionApp() {
       <header className="topbar">
         <div>
           <p className="kicker">EXCURSION</p>
-          <h1>{showingSettings ? (settingsPage ? SETTINGS_PAGES[settingsPage].title : "Settings")
+          <h1>{showingSettings ? (settingsPage === "member" ? selected?.name ?? (selectedRadio != null ? nodeName(selectedRadio) : "Radio")
+            : settingsPage ? SETTINGS_PAGES[settingsPage].title : "Settings")
             : activeScreen === "leader" ? "Leader" : activeScreen === "follower" ? "Follower" : "Connect"}</h1>
         </div>
         <button className="icon-button" data-tip={showingSettings ? "Close settings" : "Settings"}
@@ -465,6 +481,8 @@ export function ExcursionApp() {
       <div hidden={!showingSettings}>
         {settingsPage == null ? (
           <SettingsHome rows={[
+            // The saved group is only known after the page loads, so this row waits for that.
+            { title: "Group", rows: mounted && group.radios.length > 0 ? [{ page: "radios" as const, value: String(group.radios.length) }] : [] },
             { title: "Radio", rows: [
               { page: "connection", value: online ? connectedName ?? "Connected" : state.connection === "reconnecting" ? "Reconnecting" : "Offline" },
               ...(radioSetUp ? [{ page: "radio" as const }] : []),
@@ -479,7 +497,17 @@ export function ExcursionApp() {
             ] },
           ]} open={setSettingsPage} />
         ) : (
-          <button className="back-link" onClick={() => setSettingsPage(null)}><span aria-hidden="true">‹</span> Settings</button>
+          <button className="back-link" onClick={() => setSettingsPage(settingsPage === "member" ? "radios" : null)}>
+            <span aria-hidden="true">‹</span> {settingsPage === "member" ? "Radios" : "Settings"}</button>
+        )}
+        {settingsPage === "radios" && (
+          <RadiosList radios={groupRadios} connectedId={connectedId}
+            open={(id) => { setSelectedRadio(id); setSettingsPage("member"); }} />
+        )}
+        {settingsPage === "member" && selected && (
+          <RadioPage key={selected.id} radio={selected} app={app} connectedId={connectedId}
+            onRenamed={(id, name) => setKnown((previous) => ({ ...previous, [id]: { ...previous[id], name } }))}
+            onRemove={(id) => { removeRadio(id); setSettingsPage("radios"); }} />
         )}
         <div hidden={settingsPage !== "connection"}>
           <section className="panel">
@@ -505,10 +533,13 @@ export function ExcursionApp() {
   );
 }
 
-type SettingsPage = "connection" | "radio" | "distance" | "alerts" | "theme" | "compass";
+type SettingsPage = "radios" | "member" | "connection" | "radio" | "distance" | "alerts" | "theme" | "compass";
 
 /** Each Settings page: its title, and the icon and colour of its row, as in iPhone Settings. */
 const SETTINGS_PAGES: Record<SettingsPage, { title: string; icon: string; tint: string }> = {
+  radios: { title: "Radios", icon: "👥", tint: "#16a34a" },
+  // One radio's page; its title is that radio's name.
+  member: { title: "Radio", icon: "📻", tint: "#16a34a" },
   connection: { title: "Connection", icon: "📡", tint: "#3b82f6" },
   radio: { title: "Radio settings", icon: "📻", tint: "#64748b" },
   distance: { title: "Distance alert", icon: "📏", tint: "#f97316" },
@@ -830,6 +861,7 @@ function Group({ app, nodeId, roster, settingsHosts }: {
               </div>
               <details className="card-details">
                 <summary>Details</summary>
+                {/* Battery, last heard and radio ID are on this radio's page in Settings → Radios. */}
                 <h4 className="detail-heading">Location</h4>
                 <dl className="detail-list">
                   <dt>Distance</dt>
@@ -867,20 +899,6 @@ function Group({ app, nodeId, roster, settingsHosts }: {
                     </>}
                   </dl>
                 </>}
-                <h4 className="detail-heading">Radio</h4>
-                <dl className="detail-list">
-                  <dt>Battery</dt>
-                  <dd className={lowBattery ? "danger" : undefined}>{battery
-                    ? <><span className="nowrap">{batteryLabel(battery)}</span>{lowBattery && " · low"}
-                      {battery.voltage ? ` · ${battery.voltage.toFixed(2)} V` : ""} · {ago(battery.at, now)}</>
-                    : "No report yet (sent every 2 min once set up)"}</dd>
-                  <dt>Last heard</dt>
-                  <dd>{node?.heardAt != null
-                    ? `${ago(node.heardAt, now)} (${new Date(node.heardAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})`
-                    : "Not heard yet"}</dd>
-                  <dt>Radio ID</dt>
-                  <dd>{nodeName(id)}</dd>
-                </dl>
               </details>
             </article>
           );

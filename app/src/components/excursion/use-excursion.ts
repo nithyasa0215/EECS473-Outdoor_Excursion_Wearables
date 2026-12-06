@@ -113,6 +113,15 @@ export function useExcursion() {
     }
   }, [client]);
 
+  const rename = useCallback(async (name: string, shortName: string) => {
+    setBusy(true);
+    try {
+      await client.rename(name, shortName);
+    } finally {
+      setBusy(false);
+    }
+  }, [client]);
+
   const requestPosition = useCallback(async (targetId: number) => {
     setBusy(true);
     try {
@@ -125,6 +134,7 @@ export function useExcursion() {
   return {
     state,
     applySetup,
+    rename,
     requestPosition,
     sendReply: client.sendReply.bind(client),
     rememberedName,

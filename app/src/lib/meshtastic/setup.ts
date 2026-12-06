@@ -37,11 +37,16 @@ export function validProfile(profile: MeshProfile): boolean {
     profile.key.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 255);
 }
 
-export function validateSetup(setup: RadioSetup): void {
-  const length = new TextEncoder().encode(setup.name).length;
-  if (!setup.name.trim() || length > 39 || !/^[A-Za-z0-9]{1,4}$/.test(setup.shortName)) {
+/** A radio's name: 1–39 bytes, and a short name of 1–4 letters or digits. */
+export function validateName(name: string, shortName: string): void {
+  const length = new TextEncoder().encode(name).length;
+  if (!name.trim() || length > 39 || !/^[A-Za-z0-9]{1,4}$/.test(shortName)) {
     throw new Error("Enter a radio name of up to 39 bytes and a 1–4 character short name using letters or digits.");
   }
+}
+
+export function validateSetup(setup: RadioSetup): void {
+  validateName(setup.name, setup.shortName);
   if (!validProfile(setup.profile)) throw new Error("Choose a valid group channel, region and radio preset.");
 }
 

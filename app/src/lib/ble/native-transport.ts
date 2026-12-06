@@ -263,6 +263,11 @@ export class NativeBleTransport implements BleTransport {
     await this.link.applySetup(setup);
   }
 
+  async rename(name: string, shortName: string): Promise<void> {
+    if (!this.link) throw new Error("Connect a radio first.");
+    await this.link.rename(name, shortName);
+  }
+
   async requestPosition(targetId: number): Promise<void> {
     if (!this.link) throw new Error("Connect a radio first.");
     await this.link.requestPosition(targetId);

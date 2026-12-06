@@ -571,6 +571,29 @@ it("reads whether the radio sends battery reports over LoRa", async () => {
   assert.equal(ready.settings.batteryInterval, 120);
 });
 
+it("renames the radio with only a new owner, nothing else", async () => {
+  const commands: Admin.AdminMessage["payloadVariant"][] = [];
+  const link = new MeshLink(async (bytes) => {
+    const frame = fromBinary(Mesh.ToRadioSchema, bytes).payloadVariant;
+    if (frame.case === "packet" && frame.value.payloadVariant.case === "decoded") {
+      commands.push(fromBinary(Admin.AdminMessageSchema, frame.value.payloadVariant.value.payload).payloadVariant);
+    }
+  }, () => undefined);
+  link.push(fromRadio({ case: "myInfo", value: create(Mesh.MyNodeInfoSchema, { myNodeNum: 0x11 }) }));
+  link.push(fromRadio({ case: "nodeInfo", value: create(Mesh.NodeInfoSchema, {
+    num: 0x11, user: { longName: "Old name", shortName: "OLD" },
+  }) }));
+  link.push(fromRadio({ case: "configCompleteId", value: 0 }));
+  await settle();
+  await link.rename("  Bea Ruiz ", "BEA");
+  assert.deepEqual(commands.map((command) => command.case), ["setOwner"]);
+  const [owner] = commands;
+  assert.ok(owner.case === "setOwner");
+  assert.equal(owner.value.longName, "Bea Ruiz");
+  assert.equal(owner.value.shortName, "BEA");
+  await assert.rejects(link.rename("Bea", "TOO LONG"), /short name/);
+});
+
 it("requests a fresh follower position without transmitting phone coordinates", async () => {
   const { link, writes } = await listen();
   link.push(fromRadio({ case: "myInfo", value: create(Mesh.MyNodeInfoSchema, { myNodeNum: 0x11 }) }));

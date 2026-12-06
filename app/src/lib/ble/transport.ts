@@ -55,6 +55,8 @@ export interface BleTransport {
   disconnect(): Promise<void>;
   sendCheckIn(targetId: number): Promise<void>;
   applySetup?(setup: RadioSetup): Promise<void>;
+  /** Change only the radio's name. It restarts a few seconds later. */
+  rename?(name: string, shortName: string): Promise<void>;
   requestPosition?(targetId: number): Promise<void>;
   sendReply?(targetId: number, help: boolean): Promise<void>;
   subscribe(listener: (event: BleEvent) => void): () => void;

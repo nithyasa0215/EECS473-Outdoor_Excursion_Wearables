@@ -5,7 +5,9 @@ import { Protobuf } from "@meshtastic/core";
 import {
   BATTERY_REPORT_SECONDS, GPS_BROADCAST_SECONDS, GPS_UPDATE_SECONDS, HOP_LIMIT, type RadioSettings, type RadioSetup,
 } from "../meshtastic/setup.ts";
-import { confirmRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep } from "./setup-other.ts";
+import {
+  confirmRadio, peerForNode, renameOtherRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep,
+} from "./setup-other.ts";
 import type { BleEvent, BlePeer, BleTransport } from "./transport.ts";
 
 const setup: RadioSetup = {
@@ -50,6 +52,7 @@ function fakeRadio(log: string[], nodeId: number, settings: RadioSettings): BleT
     async disconnect() { log.push(`disconnect ${nodeId.toString(16)}`); },
     async writeCommand() { /* not used */ },
     async applySetup(applied: RadioSetup) { log.push(`apply ${applied.name}/${applied.shortName}`); },
+    async rename(name: string, shortName: string) { log.push(`rename ${name}/${shortName}`); },
     subscribe(next) {
       listener = next;
       return () => { listener = null; };
@@ -170,5 +173,36 @@ describe("setUpRadiosInTurn", () => {
       done.push(item);
     });
     assert.deepEqual(done, ["B"]);
+  });
+});
+
+describe("renameOtherRadio", () => {
+  it("renames the radio, then checks the new name after it restarts", async () => {
+    const log: string[] = [];
+    const radios = [fakeRadio(log, 0x1001a688, setUpSettings()), fakeRadio(log, 0x1001a688, setUpSettings({ name: "Bea", shortName: "BEA" }))];
+    const steps: OtherSetupStep[] = [];
+    const result = await renameOtherRadio(peer, 0x1001a688, "Bea", "BEA", (step) => steps.push(step),
+      { makeTransport: () => radios.shift()!, ...fast });
+    assert.deepEqual(result, { confirmed: true });
+    assert.deepEqual(log, ["connect 1001a688", "rename Bea/BEA", "disconnect 1001a688", "connect 1001a688", "disconnect 1001a688"]);
+    assert.deepEqual(steps, ["connecting", "applying", "restarting", "checking"]);
+  });
+
+  it("refuses to rename a different radio that shares the Bluetooth digits", async () => {
+    const log: string[] = [];
+    await assert.rejects(
+      renameOtherRadio(peer, 0x1001a688, "Bea", "BEA", () => undefined, { makeTransport: () => fakeRadio(log, 0x2002a688, setUpSettings()), ...fast }),
+      /different radio \(!2002a688\)/,
+    );
+    assert.ok(!log.some((line) => line.startsWith("rename")));
+  });
+});
+
+describe("peerForNode", () => {
+  it("matches a radio by the last 4 digits of its node number in its Bluetooth name", () => {
+    const peers = [{ deviceId: "x", name: "BEN_19e8" }, { deviceId: "y", name: "Meshtastic_A688" }];
+    assert.equal(peerForNode(peers, 0x1001a688)?.deviceId, "y");
+    assert.equal(peerForNode(peers, 0x100219e8)?.deviceId, "x");
+    assert.equal(peerForNode(peers, 0x10037c21), undefined);
   });
 });
