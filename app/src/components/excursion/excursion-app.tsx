@@ -139,9 +139,6 @@ export function ExcursionApp() {
   const connectedId = online ? state.nodeId : null;
   const connectedName = state.radioSettings?.name || state.deviceName || undefined;
   const peersByNode = useRef(new Map<number, BlePeer>());
-  // The newest scan results, for code that waits for a scan to finish.
-  const latestPeers = useRef<BlePeer[]>([]);
-  latestPeers.current = app.peers;
 
   useEffect(() => {
     if (connectedId != null && app.connectedPeer) peersByNode.current.set(connectedId, app.connectedPeer);
@@ -287,10 +284,7 @@ export function ExcursionApp() {
       return;
     }
     let peer = peersByNode.current.get(id) ?? peerForNode(app.peers, id);
-    if (!peer && Capacitor.isNativePlatform()) {
-      await app.lookForDevices();
-      peer = peerForNode(latestPeers.current, id);
-    }
+    if (!peer && Capacitor.isNativePlatform()) peer = peerForNode(await app.lookForDevices(), id);
     if (!peer) return; // Step 5 then says to connect the new leader.
     setPendingLeader(id);
     await app.connectPeer(peer);
@@ -545,7 +539,7 @@ export function ExcursionApp() {
         {mounted && (groupRunning || settingsPage === "groupSettings") && (
           <div hidden={settingsPage !== "groupSettings"}>
             <GroupSettingsPage key={groupPageKey} app={app} radios={groupRadios} leaderId={group.leader}
-              connectedId={connectedId} onRunning={setGroupRunning} />
+              connectedId={connectedId} knownPeers={peersByNode.current} onRunning={setGroupRunning} />
           </div>
         )}
         {settingsPage === "leader" && (
@@ -556,7 +550,7 @@ export function ExcursionApp() {
             open={(id) => { setSelectedRadio(id); setSettingsPage("member"); }} />
         )}
         {settingsPage === "member" && selected && (
-          <RadioPage key={selected.id} radio={selected} app={app} connectedId={connectedId}
+          <RadioPage key={selected.id} radio={selected} app={app} connectedId={connectedId} knownPeers={peersByNode.current}
             onRenamed={(id, name) => setKnown((previous) => ({ ...previous, [id]: { ...previous[id], name } }))}
             onRemove={(id) => { removeRadio(id); setSettingsPage("radios"); }} />
         )}

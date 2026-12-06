@@ -1,7 +1,7 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { applyProfileToRadio, confirmRadio, peerForNode, setUpRadiosInTurn, type OtherSetupStep } from "@/lib/ble/setup-other";
 import type { BlePeer } from "@/lib/ble/transport";
 import { presets, presetsForRegion, regions, validProfile, type MeshProfile, type RadioSetup } from "@/lib/meshtastic/setup";
@@ -33,11 +33,13 @@ type Phase = "edit" | "followers" | "decide" | "leader" | "done";
  * last, since it restarts and the phone reconnects to it. A follower that cannot be reached would
  * be cut off from the group, so the leader waits for a Retry or an explicit Continue.
  */
-export function GroupSettingsPage({ app, radios, leaderId, connectedId, onRunning }: {
+export function GroupSettingsPage({ app, radios, leaderId, connectedId, knownPeers, onRunning }: {
   app: ReturnType<typeof useExcursion>;
   radios: GroupRadio[];
   leaderId: number | null;
   connectedId: number | null;
+  /** Radios matched to their IDs earlier, during the Connect steps. */
+  knownPeers: ReadonlyMap<number, BlePeer>;
   /** Told whether radios are being updated, so the page stays open in the background meanwhile. */
   onRunning: (running: boolean) => void;
 }) {
@@ -50,8 +52,6 @@ export function GroupSettingsPage({ app, radios, leaderId, connectedId, onRunnin
   const [notice, setNotice] = useState("");
   const [next, setNext] = useState<MeshProfile | null>(null);
   const [leaderSince, setLeaderSince] = useState(0);
-  const peers = useRef<BlePeer[]>(app.peers);
-  peers.current = app.peers;
   // Re-render when the leader's setup is confirmed after it reconnects.
   const [, setSeen] = useState(0);
   useEffect(() => {
@@ -66,6 +66,11 @@ export function GroupSettingsPage({ app, radios, leaderId, connectedId, onRunnin
   const leaderConnected = leaderId != null && connectedId === leaderId && app.state.radioSettings != null;
   const failed = followers.filter((radio) => rows[radio.id]?.kind === "error");
   const working = phase === "followers" || phase === "leader";
+  // Followers that missed an earlier change and still have old settings.
+  const behind = followers.filter((radio) => {
+    const status = radioSetupStatus(radio.id);
+    return status === "stale" || status === "needs";
+  });
   useEffect(() => onRunning(working), [onRunning, working]);
 
   // The leader is done once it is back, connected, and reports the new settings.
@@ -90,14 +95,16 @@ export function GroupSettingsPage({ app, radios, leaderId, connectedId, onRunnin
       setNotice("Use 1–11 letters, digits, hyphens or underscores for the channel, and pick a range for your region.");
       return;
     }
-    if (profile.channel === current.channel && profile.region === current.region && profile.preset === current.preset) {
-      setNotice("Nothing changed.");
+    const unchanged = profile.channel === current.channel && profile.region === current.region && profile.preset === current.preset;
+    if (unchanged && behind.length === 0) {
+      setNotice("Nothing changed, and every follower already has these settings.");
       return;
     }
     setNotice("");
     setNext(profile);
     setRows({});
-    await updateFollowers(profile, followers);
+    // Same settings: only the followers that missed them need them.
+    await updateFollowers(profile, unchanged ? behind : followers);
   }
 
   async function updateFollowers(profile: MeshProfile, targets: GroupRadio[]) {
@@ -107,15 +114,14 @@ export function GroupSettingsPage({ app, radios, leaderId, connectedId, onRunnin
       setPhase("decide");
       return;
     }
-    if (targets.some((radio) => !peerForNode(peers.current, radio.id))) {
-      for (const radio of targets) show(radio.id, { kind: "busy", text: "Looking for radios nearby…" });
-      await app.lookForDevices();
-    }
+    // A fresh scan each time: the list from earlier may hold radios that have since moved away.
+    for (const radio of targets) show(radio.id, { kind: "busy", text: "Looking for radios nearby…" });
+    const scanned = await app.lookForDevices();
     const jobs: Array<{ radio: GroupRadio; peer: BlePeer }> = [];
     for (const radio of targets) {
-      const peer = peerForNode(peers.current, radio.id);
+      const peer = peerForNode(scanned, radio.id) ?? knownPeers.get(radio.id);
       if (peer) jobs.push({ radio, peer });
-      else show(radio.id, { kind: "error", message: "Not found nearby. Turn it on and bring it near the phone." });
+      else show(radio.id, { kind: "error", message: "Not found nearby. Turn it on, bring it near the phone, and close any other app connected to it (like the Meshtastic app)." });
     }
     const written = new Map<number, RadioSetup>();
     const done = new Set<number>();
@@ -141,8 +147,10 @@ export function GroupSettingsPage({ app, radios, leaderId, connectedId, onRunnin
         show(radio.id, { kind: "error", message: error instanceof Error ? error.message : "Could not check this radio." });
       }
     });
-    if (targets.every((radio) => done.has(radio.id))) await updateLeader(profile);
-    else setPhase("decide");
+    if (!targets.every((radio) => done.has(radio.id))) setPhase("decide");
+    // The leader already has these settings when only followers that missed them were updated.
+    else if (leaderId != null && sameProfile(profile, readGroupProfile()) && radioSetupStatus(leaderId) === "ok") setPhase("done");
+    else await updateLeader(profile);
   }
 
   async function updateLeader(profile: MeshProfile) {
@@ -189,7 +197,13 @@ export function GroupSettingsPage({ app, radios, leaderId, connectedId, onRunnin
           <p>Now: {current.channel} · {regions.find(([value]) => value === current.region)?.[1]} · {presets.find(([value]) => value === current.preset)?.[1]}.
             Radios only hear each other with the same settings, so this updates every radio: followers first, each over Bluetooth while
             it is near the phone, then the leader. Keep all of them on and close by. The private key stays the same.</p>
-          {phase === "edit" && <button disabled={app.busy}>Apply to all {radios.length} radios</button>}
+          {phase === "edit" && behind.length > 0 && (
+            <p className="danger">{behind.length === 1 ? "1 follower still has" : `${behind.length} followers still have`} older
+              settings: {behind.map((radio) => radio.name ?? nodeName(radio.id)).join(", ")}. Apply without changes to update only
+              {behind.length === 1 ? " it" : " them"}.</p>
+          )}
+          {phase === "edit" && <button disabled={app.busy}>{sameProfile({ ...current, channel: channel.trim(), region, preset }, current) && behind.length > 0
+            ? `Update ${behind.length === 1 ? "1 follower" : `${behind.length} followers`}` : `Apply to all ${radios.length} radios`}</button>}
         </form>
         {notice && <p className="danger" role="status">{notice}</p>}
       </section>
@@ -232,6 +246,10 @@ export function GroupSettingsPage({ app, radios, leaderId, connectedId, onRunnin
       {phase === "done" && <p className="okay panel" role="status">✓ Every radio now uses {next?.channel} · {presets.find(([value]) => value === next?.preset)?.[1]}.</p>}
     </>
   );
+}
+
+function sameProfile(a: MeshProfile, b: MeshProfile | null): boolean {
+  return b != null && a.channel === b.channel && a.region === b.region && a.preset === b.preset;
 }
 
 /** Choose which radio in the group is the leader. The others become followers. */

@@ -6,7 +6,7 @@ import {
   BATTERY_REPORT_SECONDS, GPS_BROADCAST_SECONDS, GPS_UPDATE_SECONDS, HOP_LIMIT, type RadioSettings, type RadioSetup,
 } from "../meshtastic/setup.ts";
 import {
-  applyProfileToRadio, confirmRadio, peerForNode, renameOtherRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep,
+  addPeer, applyProfileToRadio, confirmRadio, peerForNode, renameOtherRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep,
 } from "./setup-other.ts";
 import type { BleEvent, BlePeer, BleTransport } from "./transport.ts";
 
@@ -225,4 +225,13 @@ describe("applyProfileToRadio", () => {
     );
     assert.ok(!log.some((line) => line.startsWith("apply")));
   });
+});
+
+it("a scanned radio's name is filled in when a later packet carries it", () => {
+  let peers = addPeer([], { deviceId: "a", name: "Meshtastic" });
+  peers = addPeer(peers, { deviceId: "a", name: "AB12_a688" });
+  assert.deepEqual(peers, [{ deviceId: "a", name: "AB12_a688" }]);
+  // A later packet without a name does not undo it.
+  assert.equal(addPeer(peers, { deviceId: "a", name: "Meshtastic" }), peers);
+  assert.equal(peerForNode(peers, 0x1001a688)?.deviceId, "a");
 });

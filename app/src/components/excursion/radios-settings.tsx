@@ -1,8 +1,9 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { batteryLabel, isLowBattery, type BatteryReading } from "@/lib/battery";
+import type { BlePeer } from "@/lib/ble/transport";
 import { peerForNode, renameOtherRadio, type OtherSetupStep } from "@/lib/ble/setup-other";
 import { validateName } from "@/lib/meshtastic/setup";
 import { shortFrom } from "./set-up-radios";
@@ -73,10 +74,12 @@ type RenameStatus =
  * the name to the radio itself: directly for the connected radio, otherwise over a short second
  * Bluetooth connection while it is near the phone. Either way the radio restarts to apply it.
  */
-export function RadioPage({ radio, app, connectedId, onRenamed, onRemove }: {
+export function RadioPage({ radio, app, connectedId, knownPeers, onRenamed, onRemove }: {
   radio: GroupRadio;
   app: ReturnType<typeof useExcursion>;
   connectedId: number | null;
+  /** Radios matched to their IDs earlier, during the Connect steps. */
+  knownPeers: ReadonlyMap<number, BlePeer>;
   onRenamed: (id: number, name: string) => void;
   onRemove: (id: number) => void;
 }) {
@@ -89,9 +92,6 @@ export function RadioPage({ radio, app, connectedId, onRenamed, onRemove }: {
   const [shortName, setShortName] = useState(() => shortFrom(radio.name ?? ""));
   const [shortEdited, setShortEdited] = useState(false);
   const [status, setStatus] = useState<RenameStatus>({ kind: "idle" });
-  // The scan below updates app.peers; read the newest list after it finishes.
-  const peers = useRef(app.peers);
-  peers.current = app.peers;
   const connected = radio.id === connectedId;
   const busy = status.kind === "busy";
   const changed = name.trim() !== (radio.name ?? "");
@@ -116,11 +116,10 @@ export function RadioPage({ radio, app, connectedId, onRenamed, onRemove }: {
         setStatus({ kind: "error", message: "Renaming another radio needs the Excursion app on a phone or Mac." });
         return;
       }
-      let peer = peerForNode(peers.current, radio.id);
+      let peer = peerForNode(app.peers, radio.id);
       if (!peer) {
         setStatus({ kind: "busy", step: "finding" });
-        await app.lookForDevices();
-        peer = peerForNode(peers.current, radio.id);
+        peer = peerForNode(await app.lookForDevices(), radio.id) ?? knownPeers.get(radio.id);
       }
       if (!peer) {
         setStatus({ kind: "error", message: "Could not find this radio nearby. Turn it on, bring it near the phone, and try again." });

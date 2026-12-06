@@ -6,6 +6,7 @@ import type { RadioSetup } from "@/lib/meshtastic/setup";
 import { isNativeShell } from "@/lib/ble/create-transport";
 import { rememberedNativeBeaconName } from "@/lib/ble/native-transport";
 import type { BlePeer } from "@/lib/ble/transport";
+import { addPeer } from "@/lib/ble/setup-other";
 import { rememberedBeaconName } from "@/lib/ble/web-bluetooth-transport";
 
 export function useExcursion() {
@@ -34,22 +35,25 @@ export function useExcursion() {
     };
   }, [client]);
 
-  const lookForDevices = useCallback(async () => {
+  /** Scan for radios. Resolves with every radio found, for callers that act on the result. */
+  const lookForDevices = useCallback(async (): Promise<BlePeer[]> => {
     setScanning(true);
     setScanError(null);
     setPeers([]);
+    let found: BlePeer[] = [];
     try {
       await client.scanForDevices((peer) => {
-        setPeers((current) => {
-          if (current.some((item) => item.deviceId === peer.deviceId)) return current;
-          return [...current, peer].sort((a, b) => a.name.localeCompare(b.name));
-        });
+        const next = addPeer(found, peer);
+        if (next === found) return;
+        found = next;
+        setPeers(found);
       });
     } catch (error) {
       setScanError(error instanceof Error ? error.message : "Could not look for devices.");
     } finally {
       setScanning(false);
     }
+    return found;
   }, [client]);
 
   const connectPeer = useCallback(

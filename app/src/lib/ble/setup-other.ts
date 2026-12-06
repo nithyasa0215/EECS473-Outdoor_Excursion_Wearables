@@ -1,3 +1,4 @@
+import { BLE_NAME_PREFIX } from "./uuids";
 import { matchesSetup, type MeshProfile, type RadioSettings, type RadioSetup } from "../meshtastic/setup";
 import { createTransport } from "./create-transport";
 import { NativeBleTransport } from "./native-transport";
@@ -227,4 +228,16 @@ async function openRadio(peer: BlePeer, makeTransport: () => BleTransport) {
     throw error;
   }
   return { transport, settings: () => settings, nodeId: () => nodeId, close };
+}
+
+/**
+ * Add a scanned radio to the list, or update its name. A radio's first advertisement often has no
+ * name, so it shows up as plain "Meshtastic" until a later packet carries the real one, such as
+ * "AB12_a688", whose ending identifies the radio.
+ */
+export function addPeer(peers: BlePeer[], peer: BlePeer): BlePeer[] {
+  const index = peers.findIndex((item) => item.deviceId === peer.deviceId);
+  if (index >= 0 && (peers[index].name === peer.name || peer.name === BLE_NAME_PREFIX)) return peers;
+  const next = index >= 0 ? peers.map((item, i) => (i === index ? { ...item, name: peer.name } : item)) : [...peers, peer];
+  return next.sort((a, b) => a.name.localeCompare(b.name));
 }
