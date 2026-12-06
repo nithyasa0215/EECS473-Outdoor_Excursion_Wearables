@@ -44,8 +44,8 @@ export function SetUpRadios({
   /** The connected radio's Bluetooth id. It is set up with the panel below, not here. */
   connectedPeerId: string | null;
   onScan: () => void;
-  /** Called with the radio's node number once its setup is confirmed. */
-  onAdded: (nodeId: number) => void;
+  /** Called with the radio's node number and its new name once its setup is confirmed. */
+  onAdded: (nodeId: number, name: string) => void;
   /** Preview only: stand-ins for writing to and checking a radio. */
   apply?: typeof applyToRadio;
   confirm?: typeof confirmRadio;
@@ -123,7 +123,7 @@ export function SetUpRadios({
     try {
       const result = await confirm(peer, setup, (step) => show(peer, { kind: "busy", step }));
       recordSetupStatus(result.nodeId, result.confirmed, setup.profile);
-      if (result.confirmed) onAdded(result.nodeId);
+      if (result.confirmed) onAdded(result.nodeId, setup.name);
       show(peer, { kind: "done", confirmed: result.confirmed });
     } catch (error) {
       show(peer, { kind: "error", message: error instanceof Error ? error.message : "Could not check the radio after setup." });

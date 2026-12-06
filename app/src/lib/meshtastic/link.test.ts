@@ -284,6 +284,30 @@ describe("MeshLink", () => {
     await assert.rejects(() => link.sendCheckIn(0xa3), /GATT write failed/);
   });
 
+  it("takes a radio's new name from its name announcement without reconnecting", async () => {
+    const { link, events } = await listen();
+    link.push(fromRadio({ case: "myInfo", value: create(Mesh.MyNodeInfoSchema, { myNodeNum: 0x11 }) }));
+    link.push(nodeA3());
+    await settle();
+    const announce = (from: number, longName: string) => fromRadio({
+      case: "packet",
+      value: create(Mesh.MeshPacketSchema, {
+        from, to: 0xffffffff,
+        payloadVariant: { case: "decoded", value: create(Mesh.DataSchema, {
+          portnum: Portnums.PortNum.NODEINFO_APP,
+          payload: toBinary(Mesh.UserSchema, create(Mesh.UserSchema, { longName, shortName: "ANA" })),
+        }) },
+      }),
+    });
+    link.push(announce(0xa3, "Ana"));
+    // The leader's own announcement is not a follower.
+    link.push(announce(0x11, "Leader renamed"));
+    await settle();
+    const names = events.flatMap((event) => event.type === "node-seen" ? [[event.id, event.name]] : []);
+    assert.deepEqual(names.at(-1), [0xa3, "Ana"]);
+    assert.ok(!names.some(([id]) => id === 0x11));
+  });
+
   it("reads primary-channel and direct OK and NEED HELP replies", async () => {
     const { link, events } = await listen();
     link.push(fromRadio({ case: "myInfo", value: create(Mesh.MyNodeInfoSchema, { myNodeNum: 0x11 }) }));

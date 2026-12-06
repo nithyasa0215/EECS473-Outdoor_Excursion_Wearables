@@ -134,7 +134,9 @@ export function ExcursionApp() {
       const next = { ...previous };
       for (const { id, name, heardAt } of state.followers) {
         const old = next[id];
-        next[id] = { ...old, name: old?.verified ? old.name : name ?? old?.name,
+        // The ID is what Bluetooth verifies. A newer name for the same ID comes from that radio
+        // (for example after it was renamed), so it replaces the old one.
+        next[id] = { ...old, name: name ?? old?.name,
           heardAt: Math.max(heardAt ?? 0, old?.heardAt ?? 0) || null };
       }
       if (connectedId != null) next[connectedId] = { name: connectedName, heardAt: Date.now(), verified: true };
@@ -365,7 +367,10 @@ export function ExcursionApp() {
       {activeScreen === "setup" && step === 3 && (
         Capacitor.isNativePlatform() ? (
           <SetUpRadios peers={selectedPeers} scanning={false} connectedPeerId={app.connectedPeer?.deviceId ?? null}
-            onScan={() => setStep(2)} onAdded={addRadio} title="Name and set up" showFind={false}
+            onScan={() => setStep(2)} onAdded={(id, name) => {
+              addRadio(id);
+              setKnown((previous) => ({ ...previous, [id]: { ...previous[id], name } }));
+            }} title="Name and set up" showFind={false}
             intro="Give each follower a name and set it up. The leader stays connected. Keep each radio near the phone."
             empty={followers.length > 0 ? "No new radios selected. The followers already in the group are below." : "No radios selected. Go Back to choose followers."} />
         ) : <section className="panel"><p>Setting up followers needs the Excursion app on a phone or Mac.</p></section>

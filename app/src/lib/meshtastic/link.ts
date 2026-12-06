@@ -124,6 +124,14 @@ export class MeshLink {
     this.device.events.onNodeInfoPacket.subscribe((info: Protobuf.Mesh.NodeInfo) => {
       this.onNode(info);
     });
+    // A radio announces its name over LoRa when it starts and after its name changes. Without
+    // this, a renamed radio kept its old name until the phone reconnected to the leader.
+    this.device.events.onUserPacket.subscribe((packet: { from: number; data: Protobuf.Mesh.User }) => {
+      const from = packet.from >>> 0;
+      if (!this.myNode || from === this.myNode || from < FIRST_NODE || this.ignored.has(from)) return;
+      const name = advertisedName(packet.data);
+      if (name) this.onHeard(from, name);
+    });
     this.device.events.onMeshPacket.subscribe((packet: Protobuf.Mesh.MeshPacket) => {
       this.onMeshPacket(packet);
     });
