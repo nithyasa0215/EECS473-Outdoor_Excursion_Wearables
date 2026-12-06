@@ -52,6 +52,11 @@ export const GPS_BROADCAST_SECONDS = 120;
  * for what it sends, so every radio needs group setup applied for this to take effect.
  */
 export const HOP_LIMIT = 1;
+/**
+ * How often each radio sends its battery level over LoRa. The report goes out with or without a
+ * GPS fix, so it also keeps a radio counted as heard while it is indoors.
+ */
+export const BATTERY_REPORT_SECONDS = 120;
 export const SMART_DISTANCE_METERS = 20;
 export const SMART_INTERVAL_SECONDS = 30;
 
@@ -71,9 +76,18 @@ export interface RadioSettings {
   frequencySlot: number;
   usesPreset: boolean;
   hopLimit: number;
+  /** Whether the radio sends its battery level over LoRa, and how often (seconds). */
+  batteryReports: boolean;
+  batteryInterval: number;
 }
 
 export function matchesSetup(settings: RadioSettings, setup: RadioSetup): boolean {
+  return matchesGroup(settings, setup) &&
+    settings.batteryReports && settings.batteryInterval === BATTERY_REPORT_SECONDS;
+}
+
+/** The group's channel, key, radio and GPS settings, without the battery reports. */
+function matchesGroup(settings: RadioSettings, setup: RadioSetup): boolean {
   const { profile } = setup;
   return settings.name === setup.name.trim() && settings.shortName === setup.shortName &&
     settings.channel === profile.channel && settings.key.length === profile.key.length &&
@@ -91,5 +105,6 @@ export function readConfiguredProfile(settings: RadioSettings): MeshProfile | nu
   const preset = presets.find(([value]) => Config.Config_LoRaConfig_ModemPreset[value] === settings.preset)?.[0];
   if (!region || !preset) return null;
   const profile = { channel: settings.channel, key: settings.key, region, preset };
-  return validProfile(profile) && matchesSetup(settings, { ...settings, profile }) ? profile : null;
+  // A radio set up before battery reports were added still holds the group's channel and key.
+  return validProfile(profile) && matchesGroup(settings, { ...settings, profile }) ? profile : null;
 }

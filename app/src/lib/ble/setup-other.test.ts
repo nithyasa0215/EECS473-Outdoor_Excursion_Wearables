@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { Config } from "@meshtastic/protobufs";
 import { Protobuf } from "@meshtastic/core";
 import {
-  GPS_BROADCAST_SECONDS, GPS_UPDATE_SECONDS, HOP_LIMIT, type RadioSettings, type RadioSetup,
+  BATTERY_REPORT_SECONDS, GPS_BROADCAST_SECONDS, GPS_UPDATE_SECONDS, HOP_LIMIT, type RadioSettings, type RadioSetup,
 } from "../meshtastic/setup.ts";
 import { confirmRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep } from "./setup-other.ts";
 import type { BleEvent, BlePeer, BleTransport } from "./transport.ts";
@@ -32,6 +32,8 @@ function setUpSettings(overrides: Partial<RadioSettings> = {}): RadioSettings {
     frequencySlot: 0,
     usesPreset: true,
     hopLimit: HOP_LIMIT,
+    batteryReports: true,
+    batteryInterval: BATTERY_REPORT_SECONDS,
     ...overrides,
   };
 }
@@ -89,6 +91,13 @@ describe("setUpOtherRadio", () => {
     const result = await setUpOtherRadio(peer, setup, () => undefined, { makeTransport: () => radios.shift()!, ...fast });
     assert.equal(result.nodeId, 0x77c3d4e5);
     assert.equal(result.confirmed, true);
+  });
+
+  it("does not confirm a radio that is not sending battery reports over LoRa", async () => {
+    const log: string[] = [];
+    const radios = [fakeRadio(log, 0x1001a688, setUpSettings()), fakeRadio(log, 0x1001a688, setUpSettings({ batteryReports: false }))];
+    const result = await setUpOtherRadio(peer, setup, () => undefined, { makeTransport: () => radios.shift()!, ...fast });
+    assert.equal(result.confirmed, false);
   });
 
   it("reports an unconfirmed setup when the radio reads back different settings", async () => {

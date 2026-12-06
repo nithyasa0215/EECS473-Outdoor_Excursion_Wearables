@@ -62,6 +62,17 @@ describe("ExcursionAppClient", () => {
   });
 });
 
+it("keeps the latest battery report from each radio", async () => {
+  const client = new ExcursionAppClient();
+  await client.parseData({ type: "battery", id: 0x11, percent: 76, voltage: 3.9 });
+  await client.parseData({ type: "battery", id: 0x22, percent: 40, voltage: 3.7 });
+  await client.parseData({ type: "battery", id: 0x22, percent: 18, voltage: 3.5 });
+  const { batteries } = client.getState();
+  assert.equal(batteries[0x11].percent, 76);
+  assert.equal(batteries[0x22].percent, 18);
+  assert.equal(batteries[0x22].voltage, 3.5);
+});
+
 it("keeps delivery, OK and help independent across followers", async () => {
   const client = new ExcursionAppClient();
   const transport = new ScriptedTransport();

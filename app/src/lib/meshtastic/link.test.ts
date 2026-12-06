@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { Admin, Channel, Config, Mesh, Portnums } from "@meshtastic/protobufs";
+import { Admin, Channel, Config, Mesh, ModuleConfig, Portnums } from "@meshtastic/protobufs";
 import { ExcursionAppClient } from "../ble/app-client.ts";
 import type { BleEvent } from "../ble/transport.ts";
 import { MeshLink } from "./link.ts";
@@ -469,7 +469,7 @@ it("provisions the private mesh using local admin writes before committing", asy
     assert.equal(frame.case, "packet");
     if (frame.case !== "packet") return;
     const packet = frame.value;
-    assert.equal(packet.to, commands.length === 6 ? 0x22 : 0x11);
+    assert.equal(packet.to, commands.length === 7 ? 0x22 : 0x11);
     assert.equal(packet.payloadVariant.case, "decoded");
     if (packet.payloadVariant.case !== "decoded") return;
     assert.equal(packet.payloadVariant.value.portnum, Portnums.PortNum.ADMIN_APP);
@@ -499,9 +499,13 @@ it("provisions the private mesh using local admin writes before committing", asy
     channel: "Excursion", key, region: "US", preset: "LONG_FAST",
   } });
   assert.deepEqual(commands.map((command) => command.case), [
-    "beginEditSettings", "setOwner", "setChannel", "setChannel", "setConfig", "setConfig", "commitEditSettings",
+    "beginEditSettings", "setOwner", "setChannel", "setChannel", "setConfig", "setModuleConfig", "setConfig", "commitEditSettings",
   ]);
-  const [, owner, secondary, primary, position, lora] = commands;
+  const [, owner, secondary, primary, position, telemetry, lora] = commands;
+  // Battery reports over LoRa every 2 minutes. deviceTelemetryEnabled must survive serializing.
+  assert.ok(telemetry.case === "setModuleConfig" && telemetry.value.payloadVariant.case === "telemetry");
+  assert.equal(telemetry.value.payloadVariant.value.deviceTelemetryEnabled, true);
+  assert.equal(telemetry.value.payloadVariant.value.deviceUpdateInterval, 120);
   assert.ok(owner.case === "setOwner" && owner.value.longName === "Trail Leader");
   assert.ok(secondary.case === "setChannel" && secondary.value.settings?.moduleSettings?.positionPrecision === 0);
   assert.ok(primary.case === "setChannel" && primary.value.settings?.moduleSettings?.positionPrecision === 32);
@@ -521,6 +525,26 @@ it("provisions the private mesh using local admin writes before committing", asy
   assert.equal(lora.value.payloadVariant.value.modemPreset, Config.Config_LoRaConfig_ModemPreset.LONG_FAST);
   // One relay at most, written to every radio by group setup.
   assert.equal(lora.value.payloadVariant.value.hopLimit, 1);
+});
+
+it("reads whether the radio sends battery reports over LoRa", async () => {
+  const { link, events } = await listen();
+  link.push(fromRadio({ case: "myInfo", value: create(Mesh.MyNodeInfoSchema, { myNodeNum: 0x11 }) }));
+  link.push(fromRadio({ case: "nodeInfo", value: create(Mesh.NodeInfoSchema, {
+    num: 0x11, user: { longName: "Leader", shortName: "LEAD" },
+  }) }));
+  link.push(fromRadio({ case: "config", value: create(Config.ConfigSchema, { payloadVariant: { case: "lora", value: {} } }) }));
+  link.push(fromRadio({ case: "config", value: create(Config.ConfigSchema, { payloadVariant: { case: "position", value: {} } }) }));
+  link.push(fromRadio({ case: "channel", value: create(Channel.ChannelSchema, { index: 0 }) }));
+  link.push(fromRadio({ case: "moduleConfig", value: create(ModuleConfig.ModuleConfigSchema, {
+    payloadVariant: { case: "telemetry", value: { deviceTelemetryEnabled: true, deviceUpdateInterval: 120 } },
+  }) }));
+  link.push(fromRadio({ case: "configCompleteId", value: 0 }));
+  await settle();
+  const ready = events.find((event) => event.type === "radio-ready");
+  assert.ok(ready?.type === "radio-ready");
+  assert.equal(ready.settings.batteryReports, true);
+  assert.equal(ready.settings.batteryInterval, 120);
 });
 
 it("requests a fresh follower position without transmitting phone coordinates", async () => {

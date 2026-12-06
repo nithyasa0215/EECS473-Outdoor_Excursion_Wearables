@@ -1,11 +1,11 @@
-import { Config, Mesh } from "@meshtastic/protobufs";
+import { Admin, Config, Mesh, ModuleConfig } from "@meshtastic/protobufs";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { MeshDevice, Protobuf } from "@meshtastic/core";
 import { MESH_BROADCAST_ID } from "../ble/constants";
 import type { BleEvent } from "../ble/transport";
 
 import {
-  GPS_BROADCAST_SECONDS, GPS_UPDATE_SECONDS, HOP_LIMIT, SMART_DISTANCE_METERS, SMART_INTERVAL_SECONDS,
+  BATTERY_REPORT_SECONDS, GPS_BROADCAST_SECONDS, GPS_UPDATE_SECONDS, HOP_LIMIT, SMART_DISTANCE_METERS, SMART_INTERVAL_SECONDS,
   validateSetup, type RadioSetup,
 } from "./setup";
 
@@ -46,6 +46,12 @@ export class MeshLink {
   private owner?: Protobuf.Mesh.User;
   private lora?: Protobuf.Config.Config_LoRaConfig;
   private position?: Protobuf.Config.Config_PositionConfig;
+  /**
+   * The radio's telemetry settings, read with @meshtastic/protobufs. The copy of the messages
+   * bundled in @meshtastic/core is older and has no deviceTelemetryEnabled (send battery over
+   * LoRa), so this setting is read and written with the newer definitions.
+   */
+  private telemetry?: ModuleConfig.ModuleConfig_TelemetryConfig;
   private readonly channels = new Map<number, Protobuf.Channel.Channel>();
   private deviceReady = false;
   private lastPositionRequest = -Infinity;
@@ -143,7 +149,20 @@ export class MeshLink {
   /** One FromRadio protobuf from the radio's queue. */
   push(bytes: Uint8Array): void {
     if (bytes.length === 0) return;
+    this.readTelemetryConfig(bytes);
     this.pushPacket(bytes);
+  }
+
+  /** Keep the radio's telemetry settings, decoded with the current message definitions. */
+  private readTelemetryConfig(bytes: Uint8Array): void {
+    try {
+      const { payloadVariant } = fromBinary(Mesh.FromRadioSchema, bytes);
+      if (payloadVariant.case === "moduleConfig" && payloadVariant.value.payloadVariant.case === "telemetry") {
+        this.telemetry = payloadVariant.value.payloadVariant.value;
+      }
+    } catch {
+      /* not a FromRadio message this link understands; Meshtastic's client still gets it */
+    }
   }
 
   /** Ask Meshtastic to send its node database. Resolves once that request is written. */
@@ -268,6 +287,14 @@ export class MeshLink {
     }
     await this.sendAdmin({ case: "setChannel", value: primary });
     await this.sendAdmin({ case: "setConfig", value: position });
+    // Battery reports over LoRa, sent with the current definitions so deviceTelemetryEnabled is kept.
+    await this.sendCurrentAdmin({ case: "setModuleConfig", value: create(ModuleConfig.ModuleConfigSchema, {
+      payloadVariant: { case: "telemetry", value: {
+        ...(this.telemetry ?? create(ModuleConfig.ModuleConfig_TelemetryConfigSchema)),
+        deviceTelemetryEnabled: true,
+        deviceUpdateInterval: BATTERY_REPORT_SECONDS,
+      } },
+    }) });
     if (this.lora.region === Protobuf.Config.Config_LoRaConfig_RegionCode.UNSET) {
       // Firmware can mint a new node ID when setting the first region. Read the
       // identity again before addressing the commit to the radio.
@@ -307,6 +334,14 @@ export class MeshLink {
     else await Promise.race([written, sending.then(() => written)]);
   }
 
+  /** Like sendAdmin, but serialized with @meshtastic/protobufs so newer fields are not dropped. */
+  private async sendCurrentAdmin(payloadVariant: Admin.AdminMessage["payloadVariant"]): Promise<void> {
+    const payload = toBinary(Admin.AdminMessageSchema, create(Admin.AdminMessageSchema, { payloadVariant }));
+    const written = this.whenWritten();
+    const sending = this.device.sendPacket(payload, Protobuf.Portnums.PortNum.ADMIN_APP, "self", 0, true, false);
+    await Promise.all([written, sending]);
+  }
+
   private publishRadio(): void {
     if (!this.deviceReady || !this.owner || !this.lora || !this.position || !this.channels.has(0)) return;
     const primary = this.channels.get(0)?.settings;
@@ -326,6 +361,8 @@ export class MeshLink {
       frequencySlot: this.lora.channelNum,
       usesPreset: this.lora.usePreset,
       hopLimit: this.lora.hopLimit,
+      batteryReports: this.telemetry?.deviceTelemetryEnabled ?? false,
+      batteryInterval: this.telemetry?.deviceUpdateInterval ?? 0,
     } });
   }
 

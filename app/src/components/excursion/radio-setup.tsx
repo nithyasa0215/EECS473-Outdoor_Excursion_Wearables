@@ -168,6 +168,7 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
           <li>Mesh position interval {settings.positionInterval ? `${settings.positionInterval}s` : "radio default"}</li>
           <li>Smart position updates {settings.smartPosition ? "on" : "off"}</li>
           <li>Hop limit {settings.hopLimit}</li>
+          <li>Battery reports {settings.batteryReports ? `every ${settings.batteryInterval}s over LoRa` : "off"}</li>
         </ul>}
         {settings && <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void apply(); }}>
           <label>Radio name<input required value={radioName} onChange={(event) => setName(event.target.value)} maxLength={39} /></label>

@@ -10,7 +10,7 @@
     "build:ios": "node scripts/ios-build.mjs",
     "postinstall": "node scripts/patch-ble-ios.mjs",
     "cap:sync": "npm run build:ios && node scripts/patch-ble-ios.mjs && node scripts/cap-copy.mjs",
-    "test": "node --import tsx --test src/lib/geo.test.ts src/lib/ble/app-client.test.ts src/lib/ble/native-transport.test.ts src/lib/meshtastic/link.test.ts src/lib/ble/setup-other.test.ts"
+    "test": "node --import tsx --test src/lib/geo.test.ts src/lib/battery.test.ts src/lib/ble/app-client.test.ts src/lib/ble/native-transport.test.ts src/lib/meshtastic/link.test.ts src/lib/ble/setup-other.test.ts"
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",

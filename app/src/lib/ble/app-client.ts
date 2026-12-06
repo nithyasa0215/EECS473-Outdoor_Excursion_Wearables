@@ -1,3 +1,4 @@
+import type { BatteryReading } from "../battery";
 import type { RadioSettings, RadioSetup } from "../meshtastic/setup";
 import { MESH_BROADCAST_ID } from "./constants";
 import { isOkText } from "../meshtastic/link";
@@ -58,6 +59,8 @@ export interface AppState {
   helpCount: Record<number, number>;
   /** The other boards. Empty until the leader hears one. */
   followers: TrackedFollower[];
+  /** Latest battery report from each radio, including the connected one. */
+  batteries: Record<number, BatteryReading>;
 }
 
 export function createInitialState(): AppState {
@@ -78,6 +81,7 @@ export function createInitialState(): AppState {
     responses: {},
     helpCount: {},
     followers: [],
+    batteries: {},
   };
 }
 
@@ -357,6 +361,12 @@ export class ExcursionAppClient {
             followers: upsertTracked(this.state.followers, event.id, { heardAt: event.at }),
           });
         }
+        return;
+      case "battery":
+        this.commit({
+          ...this.state,
+          batteries: { ...this.state.batteries, [event.id]: { percent: event.percent, voltage: event.voltage, at: Date.now() } },
+        });
         return;
       case "checkin-sent": {
         const checkIn = this.state.checkIns[event.id];
