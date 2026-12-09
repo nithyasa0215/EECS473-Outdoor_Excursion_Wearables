@@ -486,7 +486,8 @@ export function ExcursionApp() {
       )}
       {state.nodeId != null && (
         <div hidden={activeScreen === "setup" && (step !== 1 || connectedId !== group.leader || leaderReady)}>
-        <RadioSetupPanel key={state.nodeId} app={app} nodeId={state.nodeId} settingsHost={settingsHost}>
+        <RadioSetupPanel key={state.nodeId} app={app} nodeId={state.nodeId} settingsHost={settingsHost}
+          choosesGroup={group.leader == null || state.nodeId === group.leader}>
           {activeScreen === "leader" && <Group key={state.nodeId} app={app} nodeId={state.nodeId}
             roster={group.radios.filter((id) => id !== group.leader)}
             settingsHosts={{ distance: distanceHost, compass: compassHost, alerts: alertsHost }} />}

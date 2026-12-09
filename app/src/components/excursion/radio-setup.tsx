@@ -70,9 +70,14 @@ export function radioSetupStatus(nodeId: number): "ok" | "stale" | "needs" | nul
   }
 }
 
-export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
+export function RadioSetupPanel({ app, nodeId, children, settingsHost, choosesGroup = false }: {
   app: ReturnType<typeof useExcursion>;
   nodeId: number;
+  /**
+   * True for the leader, or before a leader is chosen: its setup picks the group's channel,
+   * region and range. Other radios are locked to the group's saved settings so they can hear it.
+   */
+  choosesGroup?: boolean;
   children: ReactNode;
   /**
    * Where the radio settings of a set-up radio are shown: the Settings screen. The panel itself
@@ -82,9 +87,11 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
 }) {
   const settings = app.state.radioSettings;
   const [profile, setProfile] = useState(readProfile);
-  const [channel, setChannel] = useState(profile?.channel ?? "Excursion");
-  const [region, setRegion] = useState<MeshProfile["region"] | "">(profile?.region ?? "");
-  const [preset, setPreset] = useState<MeshProfile["preset"]>(profile?.preset ?? "LONG_FAST");
+  // Start from the group's saved settings, or the ones the radio already has.
+  const [initial] = useState(() => profile ?? (app.state.radioSettings ? readConfiguredProfile(app.state.radioSettings) : null));
+  const [channel, setChannel] = useState(initial?.channel ?? "Excursion");
+  const [region, setRegion] = useState<MeshProfile["region"] | "">(initial?.region ?? "");
+  const [preset, setPreset] = useState<MeshProfile["preset"]>(initial?.preset ?? "LONG_FAST");
   const [name, setName] = useState<string | null>(null);
   const [shortName, setShortName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -100,7 +107,9 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
   }));
   const waitingForReadback = localStorage.getItem(expectedKey) === "pending";
   const showDashboard = configured || skipped;
-  const lockedGroup = showDashboard ? null : group;
+  const lockedGroup = showDashboard || choosesGroup ? null : group;
+  // The leader is changing settings that radios set up earlier already have.
+  const changesGroup = choosesGroup && group != null && (channel !== group.channel || region !== group.region || preset !== group.preset);
 
   useEffect(() => {
     if (!settings) return;
@@ -201,7 +210,11 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost }: {
           <label>Radio range preset<select value={lockedGroup?.preset ?? preset} disabled={Boolean(lockedGroup)} onChange={(event) => setPreset(event.target.value as typeof preset)}>
             {presetsForRegion(lockedGroup?.region ?? region).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
-          <p>After changing the preset, apply the same group setup to the leader and every follower so they can hear each other.</p>
+          {changesGroup ? <p className="danger">This changes the group&apos;s settings. Followers set up earlier keep the old settings and
+            can&apos;t hear this leader until they are set up again in step 4 (they show as out of date there).</p>
+            : !choosesGroup && group ? <p>These match the group&apos;s settings, so this radio can hear the leader. To change them for
+              everyone, use Settings → Group radio settings.</p>
+            : <p>After changing the preset, apply the same group setup to the leader and every follower so they can hear each other.</p>}
           <p>Excursion keeps one private key on this phone. Applying setup enables live GPS, turns fixed position off, and shares precise positions only on the private group channel.</p>
           <button disabled={busy || app.busy || app.state.connection !== "connected"}><Busy active={busy}>{busy ? "Applying…" : "Apply group setup"}</Busy></button>
         </form>}
