@@ -14,7 +14,7 @@ import { Busy, Spinner } from "./spinner";
 import { SetUpRadios } from "./set-up-radios";
 import { RadioPage, RadiosList, type GroupRadio } from "./radios-settings";
 import { GroupSettingsPage, LeaderPage } from "./group-settings";
-import { findRadios, peerForNode, rememberRadio } from "@/lib/ble/setup-other";
+import { findRadios, nodeForPeer, peerForNode, rememberRadio } from "@/lib/ble/setup-other";
 import { useExcursion } from "./use-excursion";
 const alerts = registerPlugin<{
   enable(): Promise<{ granted: boolean }>;
@@ -443,6 +443,10 @@ export function ExcursionApp() {
               addRadio(id);
               setKnown((previous) => ({ ...previous, [id]: { ...previous[id], name } }));
             }} title="Name and set up" showFind={false}
+            currentName={(peer) => {
+              const id = nodeForPeer(peer, Object.keys(known).map(Number));
+              return id != null ? known[id]?.name : undefined;
+            }}
             intro="Give each follower a name and set it up. The leader stays connected. Keep each radio near the phone."
             empty={followers.length > 0 ? "No new radios selected. The followers already in the group are below." : "No radios selected. Go Back to choose followers."} />
         ) : <section className="panel"><p>Setting up followers needs the Excursion app on a phone or Mac.</p></section>

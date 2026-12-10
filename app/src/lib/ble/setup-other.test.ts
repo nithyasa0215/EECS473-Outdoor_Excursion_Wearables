@@ -6,7 +6,7 @@ import {
   BATTERY_REPORT_SECONDS, GPS_BROADCAST_SECONDS, GPS_UPDATE_SECONDS, HOP_LIMIT, type RadioSettings, type RadioSetup,
 } from "../meshtastic/setup.ts";
 import {
-  addPeer, applyProfileToRadio, findRadios, confirmRadio, peerForNode, renameOtherRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep,
+  addPeer, applyProfileToRadio, findRadios, nodeForPeer, confirmRadio, peerForNode, renameOtherRadio, setUpOtherRadio, setUpRadiosInTurn, type OtherSetupStep,
 } from "./setup-other.ts";
 import type { BleEvent, BlePeer, BleTransport } from "./transport.ts";
 
@@ -282,5 +282,13 @@ describe("findRadios", () => {
     assert.equal(again.get(0x2002b799)?.deviceId, "plain");
     assert.deepEqual(probed, []);
     delete (globalThis as { localStorage?: unknown }).localStorage;
+  });
+});
+
+describe("nodeForPeer", () => {
+  it("finds a scanned radio's node by the ending of its Bluetooth name", () => {
+    const ids = [0x1001a688, 0x2002b799];
+    assert.equal(nodeForPeer({ deviceId: "x", name: "ANA_b799" }, ids), 0x2002b799);
+    assert.equal(nodeForPeer({ deviceId: "y", name: "Meshtastic" }, ids), undefined);
   });
 });

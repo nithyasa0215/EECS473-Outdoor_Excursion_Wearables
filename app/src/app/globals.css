@@ -295,3 +295,7 @@ button.danger-button { color: var(--danger-text); border-color: var(--danger-tex
 label.settings-row { cursor: pointer; }
 .panel.okay, p.okay.panel { color: var(--accent-text); }
 .settings-list + .panel, .settings-list + p { margin-top: 14px; }
+
+/* Set up all sits under the list, full width, after each radio has been named. */
+.setup-all { margin-top: 16px; }
+.setup-all button { width: 100%; }

@@ -7,6 +7,7 @@ import type { BlePeer } from "@/lib/ble/transport";
 import { findRadios, peerForNode, renameOtherRadio, type OtherSetupStep } from "@/lib/ble/setup-other";
 import { validateName } from "@/lib/meshtastic/setup";
 import { shortFrom } from "./set-up-radios";
+import { selectOnFocus } from "./select-on-focus";
 import { Spinner } from "./spinner";
 import type { useExcursion } from "./use-excursion";
 
@@ -162,14 +163,14 @@ export function RadioPage({ radio, app, connectedId, knownPeers, onRenamed, onRe
       <section className="panel">
         <form className="setup-row-fields rename-form" onSubmit={(event) => { event.preventDefault(); void rename(); }}>
           <label>Name
-            <input value={name} maxLength={39} disabled={busy} placeholder="e.g. Ana"
+            <input value={name} maxLength={39} disabled={busy} placeholder="e.g. Ana" onFocus={selectOnFocus}
               onChange={(event) => {
                 setName(event.target.value);
                 if (!shortEdited) setShortName(shortFrom(event.target.value));
               }} />
           </label>
           <label>Short
-            <input value={shortName} maxLength={4} disabled={busy} className="short-input" placeholder="ANA"
+            <input value={shortName} maxLength={4} disabled={busy} className="short-input" placeholder="ANA" onFocus={selectOnFocus}
               onChange={(event) => { setShortName(event.target.value.toUpperCase()); setShortEdited(true); }} />
           </label>
           <button disabled={busy || app.busy || !name.trim() || (!changed && !shortEdited)}>

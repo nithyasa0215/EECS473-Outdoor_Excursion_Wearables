@@ -309,3 +309,13 @@ export async function findRadios(
   }
   return found;
 }
+
+/**
+ * Which of `nodeIds` a scanned radio probably is: the radio last reached on that Bluetooth device,
+ * or else the one whose number ends in the 4 hex digits its Bluetooth name ends with.
+ */
+export function nodeForPeer(peer: BlePeer, nodeIds: number[]): number | undefined {
+  const remembered = Object.entries(readRemembered()).find(([, device]) => device === peer.deviceId);
+  if (remembered && nodeIds.includes(Number(remembered[0]))) return Number(remembered[0]);
+  return nodeIds.find((id) => peerForNode([peer], id) != null);
+}

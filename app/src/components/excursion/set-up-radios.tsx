@@ -5,6 +5,7 @@ import { applyToRadio, confirmRadio, setUpRadiosInTurn, type OtherSetupStep } fr
 import type { BlePeer } from "@/lib/ble/transport";
 import { validateSetup, type MeshProfile, type RadioSetup } from "@/lib/meshtastic/setup";
 import { SETUP_STATUS_EVENT, readGroupProfile, recordSetupStatus } from "./radio-setup";
+import { selectOnFocus } from "./select-on-focus";
 import { Busy, Spinner } from "./spinner";
 
 type RowStatus =
@@ -38,7 +39,7 @@ export function SetUpRadios({
   peers, scanning, connectedPeerId, onScan, onAdded, apply = applyToRadio, confirm = confirmRadio, groupProfile,
   title = "Set up radios",
   intro = "Give each nearby radio a name and set it up without disconnecting. The connected radio stays connected. Keep each radio near the phone.",
-  empty, showFind = true,
+  empty, showFind = true, currentName,
 }: {
   peers: BlePeer[];
   scanning: boolean;
@@ -58,6 +59,8 @@ export function SetUpRadios({
   empty?: string;
   /** False when the radios were already chosen, as in the setup steps. */
   showFind?: boolean;
+  /** The radio's current name, when known, so it is filled in and can be kept without retyping. */
+  currentName?: (peer: BlePeer) => string | undefined;
 }) {
   // The group profile is saved on this phone. Read it after the page loads, and again whenever a
   // radio's setup is recorded: setting up the first radio is what creates it.
@@ -75,19 +78,27 @@ export function SetUpRadios({
   const rows = peers.filter((peer) => peer.deviceId !== connectedPeerId);
   const busy = Object.values(status).some((item) => item.kind === "busy");
 
-  function entry(id: string) {
-    return names[id] ?? { name: "", shortName: "", shortEdited: false };
+  /** What a row starts with: the radio's current name, and its short name from its Bluetooth name. */
+  function initial(peer: BlePeer) {
+    const name = currentName?.(peer) ?? "";
+    const fromBle = /^([A-Za-z0-9]{1,4})_[0-9a-f]{4}$/i.exec(peer.name)?.[1];
+    const shortName = fromBle && fromBle.toLowerCase() !== "mesh" ? fromBle.toUpperCase() : shortFrom(name);
+    return { name, shortName, shortEdited: false };
   }
 
-  function setName(id: string, name: string) {
+  function entry(peer: BlePeer) {
+    return names[peer.deviceId] ?? initial(peer);
+  }
+
+  function setName(peer: BlePeer, name: string) {
     setNames((current) => {
-      const old = current[id] ?? { name: "", shortName: "", shortEdited: false };
-      return { ...current, [id]: { ...old, name, shortName: old.shortEdited ? old.shortName : shortFrom(name) } };
+      const old = current[peer.deviceId] ?? initial(peer);
+      return { ...current, [peer.deviceId]: { ...old, name, shortName: old.shortEdited ? old.shortName : shortFrom(name) } };
     });
   }
 
-  function setShort(id: string, shortName: string) {
-    setNames((current) => ({ ...current, [id]: { ...entry(id), shortName: shortName.toUpperCase(), shortEdited: true } }));
+  function setShort(peer: BlePeer, shortName: string) {
+    setNames((current) => ({ ...current, [peer.deviceId]: { ...entry(peer), shortName: shortName.toUpperCase(), shortEdited: true } }));
   }
 
   const show = (peer: BlePeer, row: RowStatus) => setStatus((current) => ({ ...current, [peer.deviceId]: row }));
@@ -96,7 +107,7 @@ export function SetUpRadios({
   function prepare(peer: BlePeer): RadioSetup | null {
     const group = groupProfile ?? readGroupProfile();
     if (!group) return null;
-    const { name, shortName } = entry(peer.deviceId);
+    const { name, shortName } = entry(peer);
     const setup: RadioSetup = { profile: group, name: name.trim(), shortName };
     try {
       validateSetup(setup);
@@ -147,7 +158,7 @@ export function SetUpRadios({
       for (const peer of rows) {
         const row = status[peer.deviceId];
         if (row?.kind === "done" && row.confirmed) continue;
-        if (!entry(peer.deviceId).name.trim()) {
+        if (!entry(peer).name.trim()) {
           show(peer, { kind: "error", message: "Add a name first." });
           continue;
         }
@@ -164,14 +175,7 @@ export function SetUpRadios({
 
   return (
     <section className="panel">
-      <div className="section-heading">
-        <h2>{title}</h2>
-        {profile && rows.length > 1 && (
-          <button disabled={busy || runningAll} onClick={() => void setUpAll()}>
-            <Busy active={runningAll}>{runningAll ? "Setting up…" : "Set up all"}</Busy>
-          </button>
-        )}
-      </div>
+      <h2>{title}</h2>
       {!profile ? (
         <p>Set up the leader first: connect it and apply the group setup. That creates the group&apos;s channel and key, which every other radio then gets here.</p>
       ) : (
@@ -183,19 +187,19 @@ export function SetUpRadios({
           {rows.length === 0 && !scanning && <p>{empty ?? "No other radios found yet. Turn them on and tap Find radios."}</p>}
           {rows.map((peer) => {
             const row = status[peer.deviceId] ?? { kind: "idle" };
-            const { name, shortName } = entry(peer.deviceId);
+            const { name, shortName } = entry(peer);
             const rowBusy = row.kind === "busy";
             return (
               <div key={peer.deviceId} className="setup-row">
                 <strong>{peer.name}</strong>
                 <div className="setup-row-fields">
                   <label>Name
-                    <input value={name} maxLength={39} disabled={rowBusy} placeholder="e.g. Ana"
-                      onChange={(event) => setName(peer.deviceId, event.target.value)} />
+                    <input value={name} maxLength={39} disabled={rowBusy} placeholder="e.g. Ana" onFocus={selectOnFocus}
+                      onChange={(event) => setName(peer, event.target.value)} />
                   </label>
                   <label>Short
-                    <input value={shortName} maxLength={4} disabled={rowBusy} placeholder="ANA" className="short-input"
-                      onChange={(event) => setShort(peer.deviceId, event.target.value)} />
+                    <input value={shortName} maxLength={4} disabled={rowBusy} placeholder="ANA" className="short-input" onFocus={selectOnFocus}
+                      onChange={(event) => setShort(peer, event.target.value)} />
                   </label>
                   <button disabled={busy || runningAll || !name.trim()} onClick={() => void setUp(peer)}>
                     <Busy active={rowBusy}>{rowBusy ? "Working…" : "Set up"}</Busy>
@@ -212,6 +216,13 @@ export function SetUpRadios({
               </div>
             );
           })}
+          {rows.length > 1 && (
+            <div className="actions setup-all">
+              <button disabled={busy || runningAll} onClick={() => void setUpAll()}>
+                <Busy active={runningAll}>{runningAll ? "Setting up…" : `Set up all ${rows.length}`}</Busy>
+              </button>
+            </div>
+          )}
         </>
       )}
     </section>

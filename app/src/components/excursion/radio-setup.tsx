@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { matchesSetup, presets, presetsForRegion, readConfiguredProfile, regions, validProfile, type MeshProfile, type RadioSetup } from "@/lib/meshtastic/setup";
 import type { useExcursion } from "./use-excursion";
+import { selectOnFocus } from "./select-on-focus";
 import { Busy, Spinner } from "./spinner";
 
 const PROFILE_KEY = "excursion-private-mesh";
@@ -193,8 +194,8 @@ export function RadioSetupPanel({ app, nodeId, children, settingsHost, choosesGr
         {showDashboard && <p>To change the channel, region or range, use Settings → Group radio settings, which updates every radio
           together. To rename a radio, use Settings → Radios.</p>}
         {settings && !showDashboard && <form className="setup-form" onSubmit={(event) => { event.preventDefault(); void apply(); }}>
-          <label>Radio name<input required value={radioName} onChange={(event) => setName(event.target.value)} maxLength={39} /></label>
-          <label>Short name<input required value={radioShortName} onChange={(event) => setShortName(event.target.value)}
+          <label>Radio name<input required value={radioName} onFocus={selectOnFocus} onChange={(event) => setName(event.target.value)} maxLength={39} /></label>
+          <label>Short name<input required value={radioShortName} onFocus={selectOnFocus} onChange={(event) => setShortName(event.target.value)}
             maxLength={4} pattern="[A-Za-z0-9]{1,4}" /></label>
           <label>Private channel<input required value={lockedGroup?.channel ?? channel} maxLength={11} readOnly={Boolean(lockedGroup)} onChange={(event) => setChannel(event.target.value)} /></label>
           <label>Radio region<select required value={lockedGroup?.region ?? region} disabled={Boolean(lockedGroup)} onChange={(event) => {
